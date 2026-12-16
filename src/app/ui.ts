@@ -1,0 +1,326 @@
+import { extractPalette, extractMarkings } from "./photo.js";
+import type { PetOSSimulation } from "../core/simulation.js";
+import { petBadge } from "./petBadge.js";
+import { Journal } from "./social.js";
+import { renderPetPreview } from "./renderer.js";
+import { BrowserPersistence } from "../core/persistence.js";
+import { BUILTIN_PACKS, validatePackDetailed, type PetPack } from "../core/packs.js";
+import { SPECIES } from "../core/species.js";
+import {customizeCoat,editableCoat,type Coat,type Extras} from "./coatEditor.js";
+import type { MarkingPattern, PetOSSettings, Species, PetAppearance, PetState } from "../core/types.js";
+
+const SPECIES_DEFAULTS:Record<string,any>=Object.fromEntries(Object.entries(SPECIES).map(([k,v])=>[k,v.defaultPersonality]));
+type HabitatKind="bed"|"ball"|"box"|"food"|"water"|"scratcher"|"plant"|"perch"|"tunnel";
+
+export interface UIActions{
+  onToggleInteraction(enabled:boolean):void;onToggleDebug(enabled:boolean):void;onToggleEnabled(enabled:boolean):void;
+  onAddPet(pack:PetPack,name:string):void;onRemovePet(id:string):void;onSelectPet(id:string):void;onAddObject(kind:HabitatKind):void;
+  onPrivacyLevel(level:0|1|2|3):void;onToggleSound(enabled:boolean):void;onSoundVolume(volume:number):void;onToggleQuietHours(enabled:boolean):void;
+  onCortexConfig(provider:"off"|"ollama"|"openai"|"openrouter"|"gemini"|"anthropic",apiKey:string,model:string):void;
+  onToggleAutostart(enabled:boolean):void;
+  onUpdateManifestUrl(url:string):void;onCheckUpdates():Promise<{status:"available"|"latest"|"error";message:string}>;
+  onClose?():void;onImportPack(pack:PetPack):void;onExportState():void;onImportState(json:string):boolean;onReset():void;
+  onCreateCustomPet(config:{species:Species;name:string;appearance:PetAppearance;existingId?:string;personality:Record<string,number>}):void;
+}
+
+export interface CreatorState extends Coat{species:Species;name:string;personality:Record<string,number>;}
+const input=<T extends HTMLElement=HTMLInputElement>(name:string)=>document.querySelector<T>("#creator-"+name)!;
+
+const PERSONALITY_TRAILS:Array<{key:string;label:string;left:string;right:string}>=[
+  {key:"energy",label:"Energy",left:"sleepy",right:"energetic"},{key:"curiosity",label:"Curiosity",left:"cautious",right:"curious"},
+  {key:"boldness",label:"Boldness",left:"shy",right:"bold"},{key:"sociability",label:"Sociability",left:"aloof",right:"social"},
+  {key:"affection",label:"Affection",left:"independent",right:"clingy"},{key:"patience",label:"Patience",left:"restless",right:"patient"},
+  {key:"playfulness",label:"Playfulness",left:"serious",right:"playful"},{key:"independence",label:"Independence",left:"dependent",right:"independent"},
+  {key:"foodDrive",label:"Food drive",left:"picky",right:"foodie"}
+];
+
+const LOOK_PRESETS:Array<{name:string;coat:string;accent:string;eye:string;markings:MarkingPattern}>=[
+  {name:"Marmalade",coat:"#d98742",accent:"#f2c287",eye:"#b8cc6b",markings:"tabby"},
+  {name:"Moon Tuxedo",coat:"#292a31",accent:"#f0ece3",eye:"#8fc79c",markings:"tuxedo"},
+  {name:"Cream Biscuit",coat:"#c9a77f",accent:"#f1dbc0",eye:"#91ad6c",markings:"uniform"},
+  {name:"Cocoa Patch",coat:"#795340",accent:"#dfb887",eye:"#d8b85f",markings:"patched"},
+  {name:"Silver Tabby",coat:"#777982",accent:"#d5d0c7",eye:"#a3c6a0",markings:"tabby"},
+  {name:"Cloud Point",coat:"#ffead0",accent:"#916461",eye:"#559ade",markings:"point"},
+  {name:"Midnight",coat:"#22242b",accent:"#8d7d74",eye:"#d1b962",markings:"uniform"},
+  {name:"Apricot Calico",coat:"#fff1db",accent:"#564053",eye:"#c47a45",markings:"calico"}
+];
+
+export class SettingsUI{
+  private panel:HTMLElement;private backdrop:HTMLElement;private petList:HTMLElement;private packSelect:HTMLSelectElement;
+  private customPacks:PetPack[]=[];private packHashes=new Map<string,string>();private persistence:BrowserPersistence|null=null;
+  private journal=new Journal();
+  private rosterKey=-1;
+  private editing:{id:string;appearance:PetAppearance}|null=null;
+  private previewStart=0;
+  private creatorState:CreatorState={species:"cat",name:"",coat:"#d98742",accent:"#f2c287",eye:"#b8cc6b",markings:"tabby",personality:{}};
+  private examplesFor:Species|null=null;
+
+  constructor(private readonly actions:UIActions,private readonly settings:PetOSSettings,persistence?:BrowserPersistence){
+    this.persistence=persistence??null;
+    this.panel=document.querySelector("#settings-panel")!;this.backdrop=document.querySelector("#settings-backdrop")!;this.petList=document.querySelector("#pet-list")!;this.packSelect=document.querySelector("#pack-select")!;
+    this.panel.inert=true;this.packSelect.onchange=()=>this.showPack();this.renderPacks();this.bind(settings);this.bindCreatorStatic();this.bindCreatorSliders();this.startPreview();
+  }
+
+  private creatorAppearance():PetAppearance{
+    const extras={
+      ears:input<HTMLSelectElement>("ears").value as Extras["ears"],
+      charm:input<HTMLSelectElement>("charm").value as Extras["charm"]
+    };
+    return customizeCoat(this.creatorState.species,this.creatorState,extras,this.editing?.appearance);
+  }
+  editPet(pet:PetState,appearance:PetAppearance){
+    this.editing={id:pet.id,appearance};
+    this.creatorState={species:pet.species,name:pet.name,personality:{...pet.personality},...editableCoat(pet.species,appearance)};
+    this.resetCreator(appearance);
+  }
+  private resetCreator(look?:PetAppearance){
+    const {species,name}=this.creatorState;
+    input<HTMLElement>("title").textContent=this.editing?"Edit pet":"Create a pet";
+    input("create").textContent=this.editing?"Save changes":"Move in";
+    input("cancel").hidden=!this.editing;
+    input("species").hidden=!!this.editing;
+    input("name").value=name;
+    input("ears").value=look?.ears??(look?.art==="orange"?"folded":"upright");
+    input("charm").value=look?.charm??"none";
+    document.querySelector<HTMLDetailsElement>("#personality")!.open=false;
+    this.displaySpecies(species);
+    this.syncCreatorInputs();
+  }
+  private displaySpecies(species:Species){
+    this.previewStart=performance.now();
+    for(const b of this.panel.querySelectorAll<HTMLButtonElement>("button[data-species]")){
+      b.setAttribute("aria-pressed",String(b.dataset.species===species));
+    }
+    input("markings").closest("label")!.hidden=species!=="cat";
+    document.querySelector<HTMLElement>("#cat-extras")!.hidden=species!=="cat";
+    this.bindCreatorSliders();
+    this.updateCreatorCaption();
+  }
+  private updateCreatorCaption():void{
+    const {species,coat,accent,eye,markings}=this.creatorState;
+    const selected=LOOK_PRESETS.find(p=>p.coat===coat&&p.accent===accent&&p.eye===eye&&p.markings===markings);
+    const presets=document.querySelector("#creator-looks")!;
+    if(this.examplesFor!==species){
+      this.examplesFor=species;
+      presets.replaceChildren();
+      for(const look of LOOK_PRESETS){
+        const button=document.createElement("button");
+        button.append(petBadge(species,{art:"custom",...look,scale:1}));
+        button.title=look.name;button.setAttribute("aria-label",look.name);
+        button.onclick=()=>this.applyLook(look);
+        presets.append(button);
+      }
+    }
+    for(const b of presets.querySelectorAll("button"))b.setAttribute("aria-pressed",String(selected?.name===b.title));
+    document.querySelector("#creator-preview-caption")!.textContent=selected?.name??"Custom coat";
+    document.querySelector("#creator-markings-note")!.textContent="";
+    this.previewStart=performance.now();
+    this.paintPreview();
+  }
+  private syncCreatorInputs():void{
+    document.querySelector<HTMLInputElement>("#creator-coat")!.value=this.creatorState.coat;
+    document.querySelector<HTMLInputElement>("#creator-accent")!.value=this.creatorState.accent;
+    document.querySelector<HTMLInputElement>("#creator-eye")!.value=this.creatorState.eye;
+    const markings=document.querySelector<HTMLSelectElement>("#creator-markings");if(markings)markings.value=this.creatorState.markings??"uniform";
+    this.updateCreatorCaption();
+  }
+  private applyLook(look:(typeof LOOK_PRESETS)[number]):void{
+    this.creatorState.coat=look.coat;this.creatorState.accent=look.accent;this.creatorState.eye=look.eye;this.creatorState.markings=look.markings;
+    this.syncCreatorInputs();
+  }
+
+  private paintPreview(){
+    const canvas=input<HTMLCanvasElement>("preview"),t=performance.now();
+    const reduced=this.settings.reducedMotion;
+    const behaviors=["idle","sit","groom","walk","sleep"];
+    const pose=reduced?"idle":behaviors[Math.floor((t-this.previewStart)/3600)%behaviors.length]!;
+    renderPetPreview(canvas,this.creatorState.species,this.creatorAppearance(),pose,t,undefined,reduced);
+  }
+  private startPreview(){
+    window.setInterval(()=>{
+      if(document.hidden||this.panel.hidden||this.panel.dataset.page!=="create"||this.settings.reducedMotion)return;
+      this.paintPreview();
+    },33);
+  }
+
+  open():void{this.panel.inert=false;this.panel.hidden=false;this.panel.classList.add("open");this.backdrop.classList.add("open");if(document.activeElement?.matches(":focus-visible"))document.querySelector<HTMLButtonElement>("#grip")?.focus({preventScroll:true});}
+  close():void{this.panel.classList.remove("open");this.backdrop.classList.remove("open");this.panel.inert=true;this.panel.hidden=true;document.querySelector<HTMLButtonElement>("#settings-open")?.focus();this.actions.onClose?.();}
+  refreshPets(sim:PetOSSimulation){
+    if(this.panel.hidden)return;
+    if(this.panel.dataset.page==="diary")return this.journal.render(sim);
+    if(this.panel.dataset.page!=="adopt")return;
+    const pets=[...sim.pets.values()];
+    const rosterKey=sim.rosterVersion;
+    if(this.rosterKey===rosterKey)return;
+    this.rosterKey=rosterKey;
+    this.petList.replaceChildren();
+    for(const pet of pets){
+      const {name,id,species,adoptedAtMs}=pet.state;
+      const row=document.createElement("div"),view=document.createElement("button"),remove=document.createElement("button");
+      row.className="pet-row";
+      const info=document.createElement("span"),when=document.createElement("small");
+      when.textContent=species[0]!.toUpperCase()+species.slice(1)+(adoptedAtMs?" · Since "+new Date(adoptedAtMs).toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"}):"");
+      info.textContent=name;info.append(when);
+      view.append(petBadge(species,sim.appearances.get(id)!),info);
+      view.setAttribute("aria-label","View "+name);
+      view.onclick=()=>this.actions.onSelectPet(id);
+      remove.textContent="×";remove.title="Remove "+name;
+      remove.setAttribute("aria-label",remove.title);
+      remove.onclick=()=>{if(confirm("Remove "+name+" and all their memories?"))this.actions.onRemovePet(id);};
+      row.append(view,remove);
+      this.petList.append(row);
+    }
+    if(!pets.length)this.petList.textContent="Choose a friend below or design your own.";
+  }
+
+
+  private bind(settings:PetOSSettings):void{
+    const interaction=document.querySelector<HTMLInputElement>("#interaction-toggle")!,debug=document.querySelector<HTMLInputElement>("#debug-toggle")!,enabled=document.querySelector<HTMLInputElement>("#enabled-toggle")!;
+    interaction.checked=settings.interactionMode;debug.checked=settings.debug;enabled.checked=settings.enabled;
+    interaction.addEventListener("change",()=>this.actions.onToggleInteraction(interaction.checked));debug.addEventListener("change",()=>this.actions.onToggleDebug(debug.checked));enabled.addEventListener("change",()=>this.actions.onToggleEnabled(enabled.checked));
+    document.querySelector("#settings-close")!.addEventListener("click",()=>this.close());this.backdrop.addEventListener("click",()=>this.close());
+    document.querySelector("#add-pet")!.addEventListener("click",()=>{const pack=this.allPacks().find(p=>p.id===this.packSelect.value)??BUILTIN_PACKS[0]!;const input=document.querySelector<HTMLInputElement>("#pet-name")!;const name=input.value.trim()||pack.name.split(" ")[0]||"Pet";this.actions.onAddPet(pack,name);input.value="";});
+    const privacy=document.querySelector<HTMLSelectElement>("#privacy-level")!;privacy.value=String(settings.privacyLevel);privacy.addEventListener("change",()=>this.actions.onPrivacyLevel(Number(privacy.value) as 0|1|2|3));
+    document.querySelector("#reset-state")!.addEventListener("click",()=>{if(confirm("Reset all PetOS pets, memories and objects?"))this.actions.onReset();});
+    const soundToggle=document.querySelector<HTMLInputElement>("#sound-toggle")!;
+    const volume=document.querySelector<HTMLInputElement>("#sound-volume")!;
+    const readout=document.querySelector<HTMLOutputElement>("#volume-level")!;
+    const displayVolume=()=>{
+      volume.disabled=!soundToggle.checked;
+      readout.value=Math.round(Number(volume.value)*100)+"%";
+    };
+    soundToggle.checked=settings.sound;
+    volume.value=String(settings.soundVolume);
+    displayVolume();
+    soundToggle.onchange=()=>{displayVolume();this.actions.onToggleSound(soundToggle.checked);};
+    volume.oninput=()=>{displayVolume();this.actions.onSoundVolume(Number(volume.value));};
+    const quiet=document.querySelector<HTMLInputElement>("#quiet-hours-toggle")!;quiet.checked=settings.quietHours;quiet.addEventListener("change",()=>this.actions.onToggleQuietHours(quiet.checked));
+    const autostart=document.querySelector<HTMLInputElement>("#autostart-toggle")!;if(autostart){autostart.checked=settings.autostart;autostart.addEventListener("change",()=>this.actions.onToggleAutostart(autostart.checked));}
+    const updateUrl=document.querySelector<HTMLInputElement>("#update-url")!;
+    const check=document.querySelector<HTMLButtonElement>("#update-check")!;
+    const status=document.querySelector<HTMLElement>("#update-status")!;
+    updateUrl.value=settings.updateManifestUrl;
+    updateUrl.onchange=()=>this.actions.onUpdateManifestUrl(updateUrl.value.trim());
+    check.onclick=async()=>{
+      if(!updateUrl.checkValidity()){updateUrl.reportValidity();return;}
+      this.actions.onUpdateManifestUrl(updateUrl.value.trim());
+      status.textContent="Checking…";
+      check.disabled=true;
+      try{
+        const result=await this.actions.onCheckUpdates();
+        status.textContent=result.message;
+        status.style.color=result.status==="available"?"#16644c":result.status==="error"?"#9d3336":"";
+      }catch{status.textContent="Update check failed.";}
+      finally{check.disabled=false;}
+    };
+    const provider=document.querySelector<HTMLSelectElement>("#cortex-provider")!;
+    const fields=document.querySelector<HTMLElement>("#provider-fields")!;
+    const key=document.querySelector<HTMLInputElement>("#cortex-key")!;
+    const model=document.querySelector<HTMLInputElement>("#cortex-model")!;
+    provider.value=settings.cortexProvider;
+    key.value=settings.cortexApiKey;
+    model.value=settings.cortexModel;
+    const showFields=()=>{
+      fields.hidden=provider.value==="off";
+      key.closest("label")!.hidden=provider.value==="ollama";
+    };
+    showFields();
+    const apply=()=>this.actions.onCortexConfig(provider.value as PetOSSettings["cortexProvider"],key.value.trim(),model.value.trim());
+    provider.onchange=()=>{
+      // Never pass a previous provider's key or model on to the next one.
+      key.value=model.value="";
+      showFields();apply();
+    };
+    key.onchange=model.onchange=apply;
+    document.querySelector("#export-state")?.addEventListener("click",()=>this.actions.onExportState());document.querySelector("#import-state")?.addEventListener("click",()=>document.querySelector<HTMLInputElement>("#import-file")?.click());
+    const importFile=document.querySelector<HTMLInputElement>("#import-file")!;
+    importFile.onchange=async()=>{
+      const f=importFile.files?.[0];
+      if(!f)return;
+      const status=document.querySelector<HTMLElement>("#import-status")!;
+      status.textContent="";
+      try{
+        const json=await f.text();
+        const backup=BrowserPersistence.readBackup(json);
+        if(!backup){status.textContent="Choose a complete PetOS backup. Your pets are unchanged.";return;}
+        const count=backup.pets!.length;
+        if(!confirm("Replace your pets, memories and furniture with this backup ("+count+" pet"+(count===1?"":"s")+")?"))return;
+        if(this.actions.onImportState(json))location.reload();
+        else status.textContent="Could not restore this file. Choose a PetOS backup.";
+      }catch{status.textContent="This file could not be read.";}
+      finally{importFile.value="";}
+    };
+    const file=document.querySelector<HTMLInputElement>("#pack-file")!;file.addEventListener("change",async()=>{const f=file.files?.[0];if(!f)return;try{const text=await f.text();const result=validatePackDetailed(JSON.parse(text));if(!result.pack)throw new Error(result.errors.join("; "));this.customPacks.push(result.pack);this.packHashes.set(result.pack.id,(await this.hashText(text)).slice(0,12));this.renderPacks();this.actions.onImportPack(result.pack);}catch{alert("That file is not a valid PetOS pet pack JSON.");}finally{file.value="";}});
+  }
+
+
+  private bindCreatorStatic(){
+    for(const button of document.querySelectorAll('[data-open="create"]')){
+      button.addEventListener("click",()=>{
+        this.editing=null;
+        this.creatorState={...LOOK_PRESETS[0]!,species:"cat",name:"",personality:{}};
+        this.resetCreator();
+      });
+    }
+    for(const b of this.panel.querySelectorAll<HTMLButtonElement>("button[data-species]")){
+      b.onclick=()=>{
+        if(this.editing||this.creatorState.species===b.dataset.species)return;
+        this.creatorState.species=b.dataset.species as Species;
+        this.creatorState.personality={};
+        this.displaySpecies(this.creatorState.species);
+      };
+    }
+    this.syncCreatorInputs();
+    for(const field of ["coat","accent","eye"] as const){
+      const el=input(field);
+      el.oninput=()=>{this.creatorState[field]=el.value;this.updateCreatorCaption();};
+    }
+    input("markings").onchange=()=>{
+      this.creatorState.markings=input("markings").value as MarkingPattern;
+      this.updateCreatorCaption();
+    };
+    for(const control of ["ears","charm"])input(control).onchange=()=>this.updateCreatorCaption();
+    input("randomize").onclick=()=>{
+      const choices=LOOK_PRESETS.filter(p=>p.name!==input("preview-caption").textContent);
+      this.applyLook(choices[Math.floor(Math.random()*choices.length)]!);
+    };
+    const photoInput=input("photo");
+    photoInput.onchange=async()=>{
+      const f=photoInput.files?.[0],target=this.creatorState;
+      if(!f)return;
+      try{
+        const [palette,detected]=await Promise.all([extractPalette(f),extractMarkings(f)]);
+        if(target!==this.creatorState)return;
+        Object.assign(target,palette,{markings:detected.pattern});
+        this.syncCreatorInputs();
+        input("markings-note").textContent="Sampled your photo. You can adjust the colors above.";
+      }catch{input("markings-note").textContent="Could not read that photo. Try a PNG or JPEG.";}
+      finally{photoInput.value="";}
+    };
+    input("create").onclick=()=>{
+      const {species,personality}=this.creatorState;
+      const name=input("name").value.trim()||this.creatorState.name||"Buddy";
+      this.actions.onCreateCustomPet({species,name,personality,appearance:this.creatorAppearance(),
+        ...(this.editing?{existingId:this.editing.id}:{})});
+    };
+    input("name").onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)input("create").click();};
+  }
+
+  private bindCreatorSliders():void{const container=document.querySelector("#creator-sliders");if(!container)return;container.innerHTML=PERSONALITY_TRAILS.map(t=>{const val=this.creatorState.personality[t.key]??SPECIES_DEFAULTS[this.creatorState.species]?.[t.key]??.5;return`<div class="creator-slider"><label for="creator-${t.key}"><span>${t.label}</span><small>${t.left} to ${t.right}</small></label><input id="creator-${t.key}" type="range" min="0" max="1" step="0.01" value="${val}" data-trait="${t.key}"></div>`;}).join("");container.querySelectorAll<HTMLInputElement>("[data-trait]").forEach(input=>input.addEventListener("input",()=>{this.creatorState.personality[input.dataset.trait!]=Number(input.value);}));}
+  private async hashText(text:string):Promise<string>{try{const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));return[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,"0")).join("");}catch{return"unsigned";}}
+  private allPacks():PetPack[]{
+    // The bundled example sheet is for testing pack imports. Keep the
+    // adoption list consistent with the live painter and coat editor.
+    return [...BUILTIN_PACKS.filter(p=>!p.appearance.sheet),...this.customPacks];
+  }
+  private showPack(){
+    const pack=this.allPacks().find(p=>p.id===this.packSelect.value);
+    if(!pack)return;
+    const preview=document.querySelector("#pack-preview")!;
+    preview.replaceChildren(petBadge(pack.species,pack.appearance));
+    preview.setAttribute("title",pack.description);
+    document.querySelector<HTMLInputElement>("#pet-name")!.placeholder=pack.name.split(" ")[0]||"Pet name";
+  }
+  private renderPacks():void{const selected=this.packSelect?.value;this.packSelect.innerHTML="";for(const p of this.allPacks()){const option=document.createElement("option");option.value=p.id;option.textContent=/\b(cat|dog|rabbit|bird)\b/i.test(p.name)?p.name:`${p.name} · ${p.species}`;this.packSelect.append(option);}if(selected&&this.allPacks().some(p=>p.id===selected))this.packSelect.value=selected;this.showPack();const listEl=document.querySelector("#pack-list");if(listEl){listEl.innerHTML="";const rows=[...BUILTIN_PACKS.map(p=>({p,hash:"built-in",author:p.author})),...this.customPacks.map(p=>({p,hash:this.packHashes.get(p.id)??"unsigned",author:p.author}))];for(const{p,hash,author}of rows){const row=document.createElement("div");row.className="pack-row";row.innerHTML=`<span>${escapeHtml(p.name)} <small style="opacity:.55">v${escapeHtml(p.version)} · ${escapeHtml(author)}</small></span><code title="SHA-256 fingerprint (first 12 hex)">${escapeHtml(hash)}</code>`;listEl.append(row);}}}
+}
+function escapeHtml(s:string):string{return s.replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[c]!));}
