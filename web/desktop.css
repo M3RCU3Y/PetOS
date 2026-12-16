@@ -1,18 +1,18 @@
 @import url("./creator.css");
+@font-face{font-family:Body;src:url(fonts/dm-sans.woff2);font-weight:100 1000;font-display:swap}
 @font-face{font-family:Dot;src:url(fonts/dotgothic16.woff2)}
 @font-face{font-family:Pixel;src:url(fonts/press-start-2p.woff2)}
 @font-face{font-family:Mono;src:url(fonts/ibm-plex-mono.woff2)}
 @font-face{font-family:Silk;src:url(fonts/silkscreen.woff2)}
 :root{
-  --ink:#10243f;--paper:#fff7df;--bar:#bcdfe6;--pale:#e2f3f2;--shadow:#10223e;
-  font:15px/1.4 Dot,monospace;color:var(--ink);user-select:none;
+  --ink:#38243e;--paper:#fff5dc;--bar:#ffa88b;--pale:#ffdfb9;--shadow:#2b1b38;
+  font:650 15px/1.4 Body,sans-serif;color:var(--ink);user-select:none;
 }
 *{box-sizing:border-box}
-[hidden],#settings-backdrop,.overlay :is(#sky,#harbor,#taskbar,#shortcuts,#settings-panel,#start-menu){display:none!important}
+[hidden],#settings-backdrop,.overlay :is(#harbor,#taskbar,#shortcuts,#settings-panel,#start-menu){display:none!important}
 html,body{width:100%;height:100%;margin:0;overflow:hidden}
 body:not(.overlay){background:#102453}
-body{--postcard:url(sheets/night-city.png)}
-#sky{position:fixed;height:100%;width:max(100%,143vh);left:50%;transform:translateX(-50%);pointer-events:none;image-rendering:pixelated;filter:saturate(.76)}
+body{--postcard:linear-gradient(#44334f,#955880)}
 #harbor{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;image-rendering:pixelated}
 #pet-canvas{position:fixed;inset:0;touch-action:none;pointer-events:none}
 .interaction #pet-canvas{pointer-events:auto}
@@ -28,84 +28,104 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 button img{width:22px;height:22px;pointer-events:none;filter:brightness(0) saturate(100%) invert(11%) sepia(15%) saturate(2913%) hue-rotate(175deg) brightness(95%)}
 .art{
   width:var(--size,32px);aspect-ratio:1;display:inline-block;flex:none;
-  background:url(sheets/desktop-icons.png) no-repeat;
-  background-size:400% 300%;background-position:var(--x,0%) var(--y,0%);
-  pointer-events:none;image-rendering:pixelated;
+  background:transparent center/contain no-repeat;pointer-events:none;image-rendering:pixelated;
 }
-.art.a0{background-image:url(sheets/petos-mark.png);background-size:100%}
-.a1,.a5,.a9{--x:33.333%}.a2,.a6,.a10{--x:66.666%}.a3,.a7,.a11{--x:100%}
-.a4,.a5,.a6,.a7{--y:50%}.a8,.a9,.a10,.a11{--y:100%}
-#shortcuts{position:fixed;z-index:2;top:3.6vh;left:clamp(10px,2vw,42px);display:grid;gap:clamp(3px,2.2vh,26px)}
-#shortcuts button{
-  --size:clamp(40px,7.5vh,64px);width:92px;background:transparent;box-shadow:none;flex-direction:column;
-  padding:4px 0 6px;gap:2px;border:1px solid transparent;color:white;line-height:1.2;
-  font-size:16px;letter-spacing:.45px;text-shadow:1px 2px 0 #0c1f41,0 0 5px #061433;font-weight:bold
-}
-#shortcuts .art{filter:drop-shadow(2px 3px #0e2045aa)}
-#shortcuts button:hover,#shortcuts button:focus-visible{background:#c8eff823;border-color:#b3edff77}
+.art.a0{background-image:url(sheets/petos-mark.png)}
+.art.a1{background-image:var(--tile-1)}
+.art.a2{background-image:var(--tile-2)}
+.art.a3{background-image:var(--tile-3)}
+.art.a4{background-image:var(--tile-4)}
+.art.a5{background-image:var(--tile-5)}
+.art.a6{background-image:var(--tile-6)}
+.art.a7{background-image:var(--tile-7)}
+.art.a8{background-image:var(--tile-8)}
+.art.a9{background-image:var(--tile-9)}
+.art.a10{background-image:var(--tile-10)}
+.art.a11{background-image:var(--tile-11)}
+.art.a12{background-image:var(--tile-12)}
+.art.a13{background-image:var(--tile-13)}
+.art.a14{background-image:var(--tile-14)}
+#shortcuts{display:flex;align-items:center;gap:5px;min-width:0}
 #taskbar{
-  position:fixed;inset:auto 0 0;height:47px;z-index:6;display:flex;align-items:center;gap:10px;
-  background:var(--bar);border-top:3px solid var(--ink);box-shadow:inset 0 2px #f4ffff;
-  padding:4px 14px 5px 8px;
+  position:fixed;inset:auto 0 0;height:52px;z-index:6;display:flex;align-items:center;gap:12px;
+  background:#33213f;border-top:3px solid #23172f;box-shadow:inset 0 2px #79516b;
+  padding:5px 14px 6px 10px;color:#fff3d4;
 }
-#taskbar button{height:33px;padding:0 10px;gap:6px}
-#start{font:14px Pixel,monospace;--size:25px}
-#start[aria-expanded=true],#task[aria-pressed=true]{background:#e4f2ef;box-shadow:inset 2px 2px #8fb6c0}
-#task{min-width:148px;justify-content:flex-start;font-size:16px;--size:27px}
-#tray{display:flex;align-items:center;gap:4px;margin-left:auto}
+#taskbar button{height:36px;padding:0 11px;gap:8px;color:var(--ink);font-weight:730}
+#taskbar #start{font:13px Pixel,monospace;--size:22px;background:var(--bar);border:2px solid #20132f;box-shadow:inset 2px 2px #ffe8b4,inset -2px -2px #d7636c,2px 2px #1c112b}
+#taskbar #start[aria-expanded=true]{box-shadow:inset 2px 2px #c55057;background:#ffd58d}
+#taskbar #shortcuts button,#taskbar #task{
+  position:relative;--size:26px;color:#fff6dc;font-size:14px;
+  border:2px solid transparent;box-shadow:none;background:transparent;
+}
+#taskbar #task[aria-pressed=true],#taskbar #shortcuts button[aria-pressed=true]{
+  background:#ffde9a;color:var(--ink);border-color:#281733;box-shadow:inset 2px 2px #fff2c6,inset -2px -2px #e69267
+}
+#taskbar #shortcuts button.minimized:after,#taskbar #task[aria-pressed=false]:after{content:"";position:absolute;bottom:-5px;left:8%;right:8%;height:2px;background:#ffc58b}
+#taskbar #shortcuts button:hover,#taskbar #task:hover{background:#6b486c;color:white}
+#tray{display:flex;align-items:center;gap:3px;margin-left:auto}
 #tray button:not(#return-overlay),#titlebar button,#cycle button{
-  background:transparent;border:none;box-shadow:none;padding:0;width:30px;height:30px
+  background:transparent;border:none;box-shadow:none;padding:0;width:32px;height:32px
 }
-#tray button:hover,#titlebar button:not(#grip):hover,#cycle button:hover{background:#749ead55}
-#clock{border-left:2px solid #608d9f;margin-left:7px;padding:2px 0 2px 13px;font:15px Mono,monospace;white-space:nowrap}
+#tray button img{filter:brightness(0) invert(98%) sepia(87%) saturate(485%) hue-rotate(300deg) brightness(106%);width:23px;height:23px}
+#taskbar #tray button:hover{background:#714d76;color:var(--paper)}
+#titlebar button:not(#grip):hover,#cycle button:hover{background:#e9827155}
+#clock{border-left:1px solid #9f7b94;margin-left:6px;padding:2px 0 2px 12px;font:14px Mono,monospace;white-space:nowrap}
+#return-overlay{margin-left:9px;font:700 14px Body,sans-serif;background:#b0ebc7}
 #start-menu,.interaction-menu,#notice{
   position:fixed;z-index:8;background:var(--paper);border:3px solid var(--ink);
   box-shadow:4px 4px var(--shadow);padding:5px;display:grid;max-height:85vh;overflow:auto
 }
-#start-menu{bottom:49px;left:8px;min-width:194px}
+#start-menu{bottom:54px;left:8px;min-width:194px}
 #start-menu button,.interaction-menu button{border:0;box-shadow:none;justify-content:flex-start;padding:6px 12px;gap:12px;font-size:16px}
 #notice{left:50%;bottom:calc(154px + var(--native-inset,0px));transform:translateX(-50%);text-align:center;padding:7px 16px;max-width:95%;width:max-content;pointer-events:none}
 #settings-panel{
-  position:fixed;left:50%;top:43%;transform:translate(-50%,-50%);width:min(480px,calc(100vw - 24px));
+  position:fixed;left:50%;top:43%;transform:translate(-50%,-50%);width:min(496px,calc(100vw - 24px));
   border:3px solid var(--ink);background:var(--paper);
   display:flex;flex-direction:column;max-height:min(78vh,calc(100% - 70px));z-index:3;
-  box-shadow:inset 2px 2px #fffef4,inset -3px -3px #e8d9b7,6px 7px 0 #0c1a36dd
+  box-shadow:inset 3px 3px #fffef4,inset -3px -3px #ebbf99,6px 7px 0 #25142cc4
 }
 #settings-panel:not(.open){display:none}
 #settings-panel.large{width:min(740px,calc(100vw - 24px));top:46%;max-height:86vh}
-#settings-panel[data-page=pets]{width:min(468px,calc(100vw - 24px))}
+#settings-panel[data-page=pets]{width:min(494px,calc(100vw - 24px))}
 #settings-panel[data-page=pets].large{width:min(604px,calc(100vw - 24px))}
-#titlebar{height:40px;gap:5px;border-bottom:3px solid var(--ink);background:var(--bar);display:flex;align-items:center;flex:none;padding:0 5px;box-shadow:inset 0 2px #ddf4f3;touch-action:none;cursor:move}
-#titlebar h1{font:normal 16px Mono,monospace;margin:0 auto 0 3px}
-#titlebar button:not(#grip){width:25px;height:24px;background:#e9faf5;box-shadow:inset -2px -2px #8db6c1;border:2px solid var(--ink)}
+#titlebar{height:42px;gap:6px;border-bottom:3px solid var(--ink);background:var(--bar);display:flex;align-items:center;flex:none;padding:0 7px;box-shadow:inset 2px 2px #ffdcac,inset -2px -2px #dd7666;touch-action:none;cursor:move}
+#titlebar h1{font:16px Silk,monospace;margin:0 2px;letter-spacing:-.8px}
+#bar-lines{height:11px;flex:1;background:repeating-linear-gradient(#944a56 0 1px,#ffd5a3 1px 2px,transparent 2px 4px);margin:0 7px 0 4px}
+#titlebar button:not(#grip){width:27px;height:26px;background:#fff4d1;box-shadow:inset -2px -2px #eda573;border:2px solid var(--ink)}
 #titlebar button:not(#grip):hover{background:#ffe6a9}
 #titlebar button:not(#grip):active{translate:none;box-shadow:inset 2px 2px #7598a5}
 #titlebar button img{width:19px;height:19px}
-#titlebar #settings-close:not(#grip){background:#ffb4aa;box-shadow:inset -2px -2px #da7b77}
+#titlebar #settings-close:not(#grip){background:#ff8489;box-shadow:inset -2px -2px #c6596e}
 #titlebar #grip{cursor:move;width:23px}
 #titlebar #grip img{width:20px}
 #titlebar #settings-close:not(#grip):hover{background:#ff9587}
 #titlebar #minimize img{transform:translateY(4px)}
 #window-content{overflow:auto;overscroll-behavior:contain;scrollbar-color:#6b91a5 #e7efdf}
-#profile{padding:16px 21px 13px}
+#profile{padding:20px 22px 17px}
+.pet-heading{min-width:0}
+.pet-heading>div:first-child{display:flex;align-items:center;gap:10px}
+#pet-trait{font:650 14px/1.4 Body,sans-serif;color:#764458;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
 .profile-title{display:flex;align-items:center;gap:8px;margin-bottom:14px}
-#pet-title{font:20px/1.4 Pixel,monospace;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pet-title{font:22px/1.38 Pixel,monospace;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .profile-title .art{--size:27px}
 #cycle{margin-left:auto;flex:none;display:flex;gap:4px;align-items:center;font:14px Mono,monospace;white-space:nowrap}
-#cycle>button{width:23px;border:2px solid var(--ink);height:25px;background:#fffdf2}
+#cycle>button{width:24px;border:0;height:36px}
 #cycle>button img{width:18px;height:18px}
 .pet-badge{width:32px;height:32px;image-rendering:pixelated;flex:none}
 #pet-picker{display:flex;gap:3px}
 #pet-picker:empty{display:none}
 #pet-picker:not(:empty)+#count{display:none}
-#pet-picker button{border:2px solid transparent;width:38px;height:38px;align-items:center}
+#pet-picker button{border:2px solid transparent;width:40px;height:40px;align-items:center}
 #pet-picker button[aria-pressed=true]{border-color:var(--ink);background:#ffe4a0;box-shadow:inset -2px -2px #ecba6d}
 #pet-picker button:hover{border-color:var(--ink)}
 #pet-picker button:active{translate:none}
-.profile-info{display:grid;grid-template-columns:40% 1fr;gap:20px;align-items:center}
-#portrait{position:relative;min-width:0;display:block;overflow:hidden;padding:0;width:100%;background:#a9dce5;box-shadow:none;border:2px solid var(--ink)}
+.profile-info{display:grid;grid-template-columns:44% 1fr;gap:21px;align-items:center}
+#portrait{position:relative;min-width:0;display:block;overflow:hidden;padding:0;width:100%;background:#6769a5;box-shadow:2px 2px #d69978;border:2px solid var(--ink)}
 #portrait:before{content:"";position:absolute;inset:0 0 28px;background:var(--postcard) 75% 19% / auto 175%;image-rendering:pixelated}
 body:is([data-scene=sunset],[data-scene=moonlight]) #portrait:before{background-position:12% 55%;background-size:auto 126%}
+body[data-scene=room] #portrait:before{background-position:61% 38%;background-size:auto 216%}
+body[data-scene=room] #portrait canvas{background:linear-gradient(transparent 86%,#ffdfa2 86% 88%,#e68266 88% 91%,#964360 91% 96%,#6b3452 96%)}
 #portrait:hover{outline:2px solid #ec986b;outline-offset:2px}
 #portrait:active{translate:none}
 #portrait canvas{background:linear-gradient(transparent 86%,#c4eeff 86% 87.5%,#6988c2 87.5% 89%,#263562 89% 96%,#152644 96%);width:100%}
@@ -113,26 +133,30 @@ body[data-scene=sunset] #portrait canvas{background:linear-gradient(transparent 
 #portrait:hover span:after{content:"♥";margin-left:6px;color:#c63b5d}
 #portrait canvas{position:relative;max-width:100%;height:auto;margin:0 auto;object-fit:contain;image-rendering:pixelated;display:block}
 #portrait span{display:block;position:relative;background:var(--pale);border-top:2px solid var(--ink);font:12px Silk,monospace;padding:5px 1px}
-#meters{display:grid;gap:10px}
-#meters label{display:grid;grid-template-columns:20px 1fr auto;align-items:center;column-gap:6px;row-gap:4px;font:15px/1.15 Dot,monospace;letter-spacing:.3px}
+#meters{display:grid;gap:13px}
+#meters label{display:grid;grid-template-columns:20px 1fr auto;align-items:center;column-gap:6px;row-gap:4px;font:720 15px/1.15 Body,sans-serif;letter-spacing:.1px}
 #meters label svg{width:19px;height:19px}
 #meters span{font:13px Mono,monospace}
-#meters i{grid-column:1/-1;position:relative;background:#e9e0c7;border:2px solid var(--ink);height:13px;display:block}
+#meters i{grid-column:1/-1;position:relative;background:#ecd5b9;border:2px solid var(--ink);height:13px;display:block}
 #meters i:after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(to right,transparent 0 calc(10% - 1px),#172f4955 calc(10% - 1px) 10%)}
 meter{display:block;width:var(--amount,0%);height:100%;appearance:none;border:0;background:var(--fill);box-shadow:inset 0 2px #ffffff80,inset 0 -2px #13264723}
 meter::-webkit-meter-inner-element,meter::-webkit-meter-bar,meter::-webkit-meter-optimum-value{opacity:0}
 meter::-moz-meter-bar{background:transparent}
-#care{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;border-top:2px solid var(--ink);padding-top:16px;margin-top:17px}
-#care button{flex-direction:column;gap:2px;padding:4px 0 6px;--size:36px;font-size:15px;line-height:1.2;background:#d9eff1;box-shadow:inset 2px 2px #fafffc,inset -2px -2px #a7cdd4,2px 2px var(--ink)}
+#care{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px;border-top:2px dashed #dca482;padding-top:17px;margin-top:20px}
+#care button{flex-direction:column;gap:5px;padding:8px 0 6px;--size:32px;font-size:14px;line-height:1.2;background:#ffdfb0;box-shadow:inset 2px 2px #fff6d6,inset -2px -2px #f1a978,2px 2px var(--ink)}
 #care svg{height:var(--size);width:var(--size)}
-#care button:hover{background:#ffe6af;box-shadow:inset 2px 2px #fffce7,inset -2px -2px #e9bd7a,2px 2px var(--ink)}
+#care button:hover{background:#ffedaa;box-shadow:inset 2px 2px #fffce7,inset -2px -2px #e9bd7a,2px 2px var(--ink)}
 #care button:hover :is(.art,svg){transform:translateY(-2px)}
 #care button:active{box-shadow:inset 2px 2px #bd945c}
 .manage{display:flex;margin:14px auto 0;border:0;box-shadow:none;padding:1px 5px;font-size:14px}
 .manage img{width:16px;height:16px}
-#pet-options{display:flex;align-items:center;justify-content:center;margin-top:14px;gap:12px}
-#pet-options button{margin:0}
-#edit-pet{padding-right:16px;border-right:1px solid #86928b}
+#pet-options{display:flex;align-items:center;justify-content:space-evenly;margin-top:16px;gap:6px}
+#pet-options button{margin:0;min-height:32px;--size:20px}
+#pet-options button:hover{color:#9c3456}
+#pet-options .manage{padding:2px 6px;gap:6px}
+#pet-options #play-trick{border:2px solid var(--ink);background:#b9e5ce;box-shadow:inset 2px 2px #edffeb,inset -2px -2px #72bbaa,2px 2px var(--ink);padding-inline:12px}
+#pet-options #play-trick:hover{background:#e2f7bc}
+
 @media(max-width:370px){#pet-options button{font-size:12px}#pet-options{gap:6px}#edit-pet{padding-right:9px}}
 section:not(#profile),footer{padding:21px 24px}
 section:not(#profile):has(~section:not([hidden])){border-bottom:2px dashed #667982}
@@ -148,10 +172,10 @@ input[type=range]{padding:0;width:100%}
 input[type=color]{padding:1px;width:100%}
 #grip:focus-visible{outline-offset:-2px}
 input{accent-color:#326888}
-.primary,#gallery-snap,.file{background:#c6e9ed}
+.primary,#gallery-snap,.file{background:#b9e5ce}
 .file input{max-width:190px}
 #furniture-palette,.photo-gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-#scene{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:12px}
+#scene{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:12px}
 #scene button{padding:4px 4px 5px;flex-direction:column;gap:4px;font-size:15px}
 #scene canvas,#scene img{pointer-events:none;width:100%;height:auto;max-height:71px;aspect-ratio:2.12;object-fit:cover;image-rendering:pixelated;border:1px solid var(--ink);filter:none}
 @media(max-width:385px){#scene{gap:6px}#scene button{font-size:12px;padding:3px}}
@@ -234,9 +258,7 @@ input{accent-color:#326888}
   .log-row time{font-size:11px}
 }
 @media(max-width:660px),(max-height:560px){
-  #shortcuts{display:flex;top:5px;left:50%;transform:translateX(-50%);gap:0}
-  #shortcuts button{width:min(19vw,85px);font-size:13px;--size:44px}
-  #settings-panel,#settings-panel.large{top:78px;transform:translateX(-50%);max-height:calc(100% - 143px)}
+  #settings-panel,#settings-panel.large{top:12px;transform:translateX(-50%);max-height:calc(100% - 84px)}
   #task{min-width:0;font-size:0;gap:0}
   #taskbar{gap:6px;padding:4px 7px}
   #tray{gap:0}
@@ -254,7 +276,6 @@ input{accent-color:#326888}
   #cycle #pet-picker{display:none}
   #cycle #pet-picker+#count{display:block}
   #meters label{font-size:14px}
-  #sky{left:33%}
   .profile-title{margin-bottom:12px}
   #notice{bottom:145px}
 }
@@ -301,7 +322,7 @@ input{accent-color:#326888}
   #focus-dial>div{padding-bottom:10px}
   #focus-label{font-size:13px}
 }
-body.native #tray{flex-wrap:wrap}
+body.native #tray{flex-wrap:nowrap}
 body.native:not(.overlay) #taskbar{bottom:var(--native-inset,0px)}
 /* Native controls retain keyboard behaviour underneath the pixel styling. */
 #preferences h2{margin-bottom:8px}
@@ -313,7 +334,7 @@ body.native:not(.overlay) #taskbar{bottom:var(--native-inset,0px)}
   .size-options{gap:6px;grid-template-columns:repeat(3,minmax(0,1fr))}
   .size-options span{grid-column:1/-1}
 }
-#preferences .toggle{cursor:pointer;min-height:40px;padding:6px 1px;font-size:16px}
+#preferences .toggle{cursor:pointer;min-height:40px;padding:6px 1px;font-size:15px}
 #preferences input[type=checkbox]{
   appearance:none;position:relative;width:43px;height:23px;padding:0;
   background:#d6d6ce;box-shadow:inset 2px 2px #8993a0;cursor:pointer;margin:0
@@ -367,3 +388,87 @@ body.native:not(.overlay) #taskbar{bottom:var(--native-inset,0px)}
   #cat-extras select{font-size:12px;padding-inline:4px}
   #creator-actions button{font-size:13px}
 }
+
+
+/* A movable pet window leaves a clear view of the evening train. */
+@media(min-width:910px){
+  #settings-panel:not(.large){left:clamp(32px,7vw,190px);transform:translateY(-50%)}
+  #settings-panel:not(.large)[data-page=pets]{top:41%;max-height:min(78vh,calc(100% - 94px))}
+}
+@media(min-height:561px) and (max-height:680px){
+  #profile{padding-block:13px}
+  #window-content .profile-title{margin-bottom:9px}
+  #care{padding-top:10px;margin-top:12px}
+  #care button{padding:5px 0;--size:28px}
+  #pet-options{margin-top:10px}
+}
+@media(max-width:1120px){
+  #taskbar #shortcuts button,#taskbar #task{padding-inline:6px;--size:24px}
+  #taskbar{gap:7px}
+  #shortcuts{gap:2px}
+}
+@media(max-width:1000px){
+  body.native #shortcuts span,#taskbar #task{font-size:0;gap:0}
+  body.native #taskbar #shortcuts button{gap:0}
+}
+@media(max-width:865px){
+  #shortcuts span,#taskbar #task{font-size:0}
+  #taskbar #shortcuts button,#taskbar #task{gap:0;padding:3px 6px}
+  #taskbar #start{font-size:12px;gap:4px;padding:0 6px}
+}
+@media(max-width:680px){
+  #taskbar #clock{display:none}
+  #taskbar #start{font-size:0;padding:3px 6px;gap:0}
+  #taskbar #shortcuts button,#taskbar #task{padding:3px}
+  #taskbar #tray button:not(#return-overlay){width:28px}
+  #pet-trait{font-size:12px}
+  #taskbar #shortcuts{gap:1px}
+}
+@media(max-width:560px){
+  #taskbar{gap:3px;padding-inline:5px}
+  body.native #taskbar #shortcuts button:nth-child(n+3),#taskbar:has(#focus-chip:not([hidden])) #shortcuts button:nth-child(n+3){display:none}
+  #taskbar #return-overlay{margin:0;padding-inline:5px;font-size:12px;white-space:nowrap}
+  #pet-options{gap:4px}
+  #pet-options .manage,#pet-options #play-trick{padding-inline:4px;font-size:13px;gap:4px}
+  #meters{gap:8px}
+}
+@media(max-width:420px){
+  #taskbar #shortcuts button{--size:22px;padding:2px}
+  #taskbar #task{min-width:26px;padding:0}
+  #pet-options .manage,#pet-options #play-trick{font-size:12px;padding-inline:3px}
+  #pet-options .manage img{display:none}
+  #settings-panel #care button{--size:24px;font-size:12px}
+  #profile{padding:12px}
+}
+@media(max-width:362px){
+  #taskbar #shortcuts button:nth-child(n+4),body.native #taskbar #shortcuts{display:none}
+  #taskbar #tray button{padding-inline:0}
+  #taskbar #tray img{width:20px;height:20px}
+  #pet-options .manage .art{display:none}
+}
+@media(max-height:560px) and (min-width:910px){
+  #settings-panel:not(.large),#settings-panel:not(.large)[data-page=pets]{transform:none;top:10px}
+}
+body.overlay{background:transparent}
+body.overlay.quiet-screen{visibility:hidden}
+body.overlay #done{font-variant-numeric:tabular-nums; min-width:152px;background:#fff5d7;color:var(--ink);border:3px solid currentColor}
+body.overlay:not(.interaction) :is(#notice,.interaction-menu){display:none}
+#desktop-options .toggle small{max-width:300px}
+
+/* The game shares the room's pet and floor. */
+#chase{position:fixed;top:max(18px,9%);left:50%;transform:translateX(-50%);z-index:2;padding:15px 19px 19px;width:min(414px,calc(100% - 26px));border:3px solid var(--ink);background:var(--paper);box-shadow:inset 2px 2px #fffbed,inset -2px -2px #e6b296,5px 6px #321e3cd6}
+#chase h2{font:16px/1.5 Pixel,monospace;margin:0}
+#chase .chase-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:2px dashed var(--bar);padding-bottom:8px}
+#fish-score{display:flex;gap:6px}
+#fish-score i{--size:32px}
+#fish-score i:not(.caught){opacity:.32;filter:grayscale(1)}
+#chase-caption{margin:13px 0;min-height:21px;overflow-wrap:anywhere}
+.chase-actions{display:flex;gap:12px}
+.chase-actions button{flex:1;min-height:38px}
+#toss-fish{background:#9ae4c8;flex:1.8}
+#toss-fish[aria-disabled=true]{background:#dce0cb;color:#605363;cursor:default;box-shadow:none}
+#chase[data-phase=finished] .chase-heading{border-color:#5ac9a3}
+#paper-fish{position:fixed;pointer-events:none;image-rendering:pixelated}
+body[data-game=fish] #pet-canvas{cursor:crosshair}
+@media(max-width:479px){#chase h2{font-size:13px}#fish-score i{--size:24px}#fish-score{gap:3px}#chase-caption{min-height:42px}}
+@media(max-height:465px){#chase{top:5px;padding:6px 14px 10px;display:grid;grid-template-columns:1fr auto;gap:5px 10px;width:min(580px,calc(100% - 22px))}#chase h2{font-size:12px}#chase .chase-heading{border:0;padding:0}#chase-caption{margin:0;font-size:13px;grid-row:2}#chase .chase-actions{grid-area:1/2/3/3;align-items:center}#chase button{min-height:34px;white-space:nowrap}}

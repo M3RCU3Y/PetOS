@@ -2,30 +2,31 @@
 // live pet continues to use the procedural painter at runtime.
 import {writeFileSync} from "node:fs";
 import {crc32,deflateSync} from "node:zlib";
+import {LEO} from "../dist/src/core/companions.js";
 import {paintCatHead} from "../dist/src/app/pixelCat.js";
 
 const root=new URL("../",import.meta.url);
 const large=Array(32*32).fill(0);
 const portrait={
   save(){},restore(){},
-  translate(x,y){this.x=x;this.y=y-2;},
+  translate(x,y){this.x=x;this.y=y+1;},
   fillRect(u,v,w,h){
     for(let y=this.y+v;y<this.y+v+h;y++)for(let x=this.x+u;x<this.x+u+w;x++){
       if(x>=0&&x<32&&y>=0&&y<32)large[y*32+x]=parseInt(this.fillStyle.slice(1)+"ff",16);
     }
   }
 };
-paintCatHead(portrait,{art:"orange",markings:"tabby",scale:1,coat:"#ffc48b",accent:"#ffebd4",eye:"#b25a31"});
+paintCatHead(portrait,LEO);
 
-// At tray size, keep both eye glints and the folded ears unambiguous.
-const colors={"#":0x37243eff,o:0xffbe7dff,l:0xffde9eff,s:0xd9744bff,w:0xfff9deff,p:0xff8993ff,e:0x955041ff,r:0xb65457ff};
+// At tray size, keep both eye glints and the pointed ears unambiguous.
+const colors={"#":0x37243eff,o:0xffa352ff,l:0xffde9eff,s:0xd9744bff,w:0xfff9deff,p:0xff8993ff,e:0x749e6cff,r:0xb65457ff};
 const tiny=[
-  "................",
-  "..###......###..",
-  ".#lll######lll#.",
-  ".#loslloollsol#.",
-  ".#ssosossososs#.",
-  "..#ooosooosoo#..",
+  "..##........##..",
+  ".#ll#......#ll#.",
+  ".#opl######lpo#.",
+  ".#oppoollooppo#.",
+  ".#losossosossl#.",
+  ".#loosossosool#.",
   ".#so##oooo##os#.",
   ".#o#w#owwo#w#o#.",
   ".#o###owwo###o#.",

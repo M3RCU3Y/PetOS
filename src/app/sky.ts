@@ -1,4 +1,5 @@
-import {animateHarbor,paintHarbor,type HarborLight} from "./harbor.js";
+import {paintApartment,animateApartment,windowFrame} from "./apartment.js";
+import {animateHarbor,paintHarbor} from "./harbor.js";
 import type {PetOSSettings} from "../core/types.js";
 
 type Weather=NonNullable<PetOSSettings["weather"]>;
@@ -36,61 +37,74 @@ export function setupSky(settings:PetOSSettings,save:()=>void){
     b.onclick=()=>{settings.weather=kind;refresh();save();};
   }
   refresh();
-  const sky=document.querySelector<HTMLImageElement>("#sky")!;
   const sea=document.querySelector<HTMLCanvasElement>("#harbor")!;
   const scenes=document.querySelectorAll<HTMLButtonElement>("[data-scene]");
+  type Scene=NonNullable<PetOSSettings["scene"]>;
   const postcards=new Map<string,string>();
   const mark=()=>{
-    const scene=settings.scene??"rooftop";
+    const scene=settings.scene??"room";
     scenes.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.scene===scene)));
     document.body.dataset.scene=scene;
-    const card=postcards.get(scene);
-    if(card)document.body.style.setProperty("--postcard",card);
-    else document.body.style.removeProperty("--postcard");
+    document.body.style.setProperty("--postcard",postcards.get(scene)!);
   };
+  function prepare(c:CanvasRenderingContext2D,scene:Scene,width:number,deck:number){
+    if(scene==="room"||scene==="rooftop")paintApartment(c,scene,width,288,deck);
+    else paintHarbor(c,scene,width,288,deck);
+  }
+  function detail(c:CanvasRenderingContext2D,scene:Scene,width:number,deck:number,t:number){
+    if(scene==="room"||scene==="rooftop")animateApartment(c,scene,width,deck,t);
+    else animateHarbor(c,scene,width,deck,t);
+  }
   for(const button of scenes){
-    const light=button.dataset.scene as HarborLight|"rooftop";
-    if(light==="rooftop"){
-      const thumb=new Image();thumb.alt="";thumb.src=sky.src;button.prepend(thumb);
-    }else{
-      const thumb=document.createElement("canvas");thumb.width=576;thumb.height=288;
-      thumb.setAttribute("aria-hidden","true");
-      const c=thumb.getContext("2d")!;
-      paintHarbor(c,light,576,288,260);
-      animateHarbor(c,light,576,260,0);
-      postcards.set(light,"url("+thumb.toDataURL("image/png")+")");
-      button.prepend(thumb);
-    }
+    const light=button.dataset.scene as Scene;
+    const thumb=document.createElement("canvas");thumb.width=512;thumb.height=288;
+    thumb.setAttribute("aria-hidden","true");
+    const c=thumb.getContext("2d")!;
+    prepare(c,light,512,260);
+    detail(c,light,512,260,0);
+    postcards.set(light,"url("+thumb.toDataURL("image/png")+")");
+    button.prepend(thumb);
     button.onclick=()=>{settings.scene=light;mark();save();};
   }
   mark();
   const base=document.createElement("canvas");
   let backdrop="",last=-Infinity,frozen=false;
   return (now:number,width:number,height:number,floor:number,quiet:boolean)=>{
-    const light=settings.scene??"rooftop";
-    if(light==="rooftop"){
-      const skyHeight=Math.round(floor/.9)+"px";
-      if(sky.style.height!==skyHeight)sky.style.height=skyHeight;
-      if(sky.hidden)sky.hidden=false;
-      if(!sea.hidden)sea.hidden=true;
-      return;
-    }
+    const light=settings.scene??"room";
     const lock=settings.reducedMotion||quiet||!settings.enabled;
-    const w=Math.max(88,Math.min(1400,Math.round(width*288/height)));
+    const w=Math.max(90,Math.min(1600,Math.round(width*288/height)));
     const deck=Math.max(145,Math.min(286,Math.round(floor*288/height)));
-    const key=[light,w,deck].join("/");
+    const key=[light,w,deck,settings.weather].join("/");
     if(key!==backdrop){
       base.width=sea.width=w;
       base.height=sea.height=288;
-      paintHarbor(base.getContext("2d")!,light,w,288,deck);
+      prepare(base.getContext("2d")!,light,w,deck);
       backdrop=key;last=-Infinity;
     }
     if(!sea.hidden&&Number.isFinite(last)&&frozen===lock&&(lock||now-last<100))return;
     const ctx=sea.getContext("2d")!;
+    ctx.imageSmoothingEnabled=false;
     ctx.drawImage(base,0,0);
-    animateHarbor(ctx,light,w,deck,settings.reducedMotion?0:now*.001);
+    const t=lock?0:now;
+    detail(ctx,light,w,deck,t*.001);
+    ctx.save();
+    if(light==="room"){
+      // Keep the rain behind the glass. Window rails remain dry.
+      const {x,y,width:u,height:v}=windowFrame(w,deck);
+      ctx.beginPath();
+      for(const [a,b] of [[.08,.30],[.30,.70],[.70,.92]] as const){
+        const left=x+Math.round(u*a)+3;
+        const width=Math.round(u*b)-Math.round(u*a)-5;
+        const rail=Math.round(v*.32);
+        ctx.rect(left,y,width,rail);
+        ctx.rect(left,y+rail+5,width,v-rail-5);
+      }
+      ctx.clip();
+    }
+    ctx.scale(.5,.5);
+    drawSky(ctx,settings.weather??"rainy",t,w*2,deck*2);
+    ctx.restore();
     last=now;frozen=lock;
-    if(!sky.hidden)sky.hidden=true;
     if(sea.hidden)sea.hidden=false;
   };
 }

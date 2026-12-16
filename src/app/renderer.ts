@@ -35,12 +35,12 @@ function blinkOpen(t:number,phase:number,relaxed:boolean):number{
 function computePetPose(p:PetState,t:number,phase:number,cursor?:Vec2,reducedMotion=false):IllustratedCatPose{
   const b=p.behavior,speed=Math.abs(p.body.velocity.x),fast=speed>110,walking=speed>8&&!fast,stationary=speed<8,airborne=!p.body.grounded;
   const sleeping=b==="sleep"||b==="cuddle",feeding=b==="eat"||b==="drink",feedingSettled=feeding&&stationary,scratchingSettled=b==="scratch"&&stationary,stalking=b==="stalk",investigating=b==="investigate",stretching=b==="stretch",motionScale=reducedMotion?.4:1;
-  const touchAge=recentTouchAge(p),recentlyTouched=touchAge>=0&&touchAge<1100&&!p.body.held&&b!=="seek_user";
+  const touchAge=recentTouchAge(p),recentlyTouched=touchAge>=0&&touchAge<1100&&!p.body.held&&!["seek_user","run","stalk","play_toy"].includes(b);
   const pleased=!reducedMotion&&recentlyTouched&&p.affect.valence>.28&&p.affect.stress<.4;
   const tenseHeld=p.body.held&&p.affect.stress>.22;
-  const calmIdle=b==="idle"&&p.body.grounded&&p.affect.stress<.22&&p.affect.arousal<.38;
+  const calmIdle=(b==="idle"||b==="sit"&&p.personality.patience>.6)&&p.body.grounded&&p.affect.stress<.22&&p.affect.arousal<.41;
   const idleCycle=((t+phase*11)%18_000)/18_000;
-  const loaf=calmIdle&&p.affect.arousal<.31&&idleCycle>.46&&idleCycle<.77;
+  const loaf=calmIdle&&idleCycle>.46&&idleCycle<.77&&touchAge>3200&&!reducedMotion;
   const settling=calmIdle&&!loaf&&idleCycle>.31&&idleCycle<.43;
   const relaxed=sleeping||loaf||p.affect.arousal<.3||pleased;
 
@@ -71,7 +71,7 @@ function computePetPose(p:PetState,t:number,phase:number,cursor?:Vec2,reducedMot
   const scared=b==="startle"||p.affect.stress>.6||tenseHeld;
   const quietTail=stalking||investigating||stretching||loaf||feedingSettled||scratchingSettled;
   const earCycle=((t+phase*23)%7600)/7600;
-  const earTwitch=earCycle>.962?Math.sin((earCycle-.962)/.038*Math.PI)*1.65:0;
+  const earTwitch=earCycle>.943&&!sleeping?Math.sin((earCycle-.943)/.057*Math.PI)*1.14:0;
   const idleTail=calmIdle?1.7:2.8;
 
   return{
@@ -103,7 +103,7 @@ export function paintPixelCompanion(c:CanvasRenderingContext2D,p:PetState,a:PetA
       pose.yawn=.5-.5*Math.cos(age*TAU/1200);
     }
   }
-  const touchAge=recentTouchAge(p),pleased=!reducedMotion&&touchAge>=0&&touchAge<1100&&!p.body.held&&p.behavior!=="seek_user"&&p.affect.valence>.28&&p.affect.stress<.4;
+  const touchAge=recentTouchAge(p),pleased=!reducedMotion&&touchAge>=0&&touchAge<1100&&!p.body.held&&!["seek_user","run","stalk","play_toy"].includes(p.behavior)&&p.affect.valence>.28&&p.affect.stress<.4;
   const tap=p.lastBatMs===undefined?Infinity:Date.now()-p.lastBatMs;
   if(tap>=0&&tap<320&&!reducedMotion&&p.behavior==="play_toy"){
     pose.bat=smoothstep((320-tap)/240);
@@ -193,7 +193,7 @@ export function drawPetEffects(c:CanvasRenderingContext2D,p:PetState,a:PetAppear
       drawPixelBang(c,pos.x+dir*13*s,pos.y-(48-Math.sin(startleAge/120))*s,s,1-startleAge/900);
     }
     const touchAge=recentTouchAge(p,wallNow);
-    if(touchAge>=0&&touchAge<1300&&!p.body.held&&p.behavior!=="seek_user"&&p.affect.valence>.32&&p.affect.stress<.4){
+    if(touchAge>=0&&touchAge<1300&&!p.body.held&&!["seek_user","run","stalk","play_toy"].includes(p.behavior)&&p.affect.valence>.32&&p.affect.stress<.4){
       for(let i=0;i<2;i++){
         const u=(touchAge-i*230)/1050;
         if(u<0||u>1)continue;
@@ -259,7 +259,17 @@ export class PixelRenderer extends LegacyPixelRenderer{
   }
 }
 
+// The display aspect ratio is fixed by CSS. Use one backing-store pixel
+// per device pixel, then paint each row at an integer scale.
+export function fitPreview(canvas:HTMLCanvasElement){
+  const box=canvas.getBoundingClientRect();
+  if(!box.width||!box.height)return;
+  const width=Math.round(box.width*devicePixelRatio),height=Math.round(box.height*devicePixelRatio);
+  if(canvas.width!==width)canvas.width=width;
+  if(canvas.height!==height)canvas.height=height;
+}
 export function renderPetPreview(canvas:HTMLCanvasElement,species:Species,appearance:PetAppearance,behavior:string,t:number,live?:PetState,reduced=false):void{
+  if(canvas.closest("#portrait"))fitPreview(canvas);
   if(appearance.sheet){legacyRenderPetPreview(canvas,species,appearance,behavior,t);return;}
   const c=canvas.getContext("2d");if(!c)return;c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,canvas.width,canvas.height);c.imageSmoothingEnabled=false;
   const groundY=canvas.height*.87,state=live??legacyBuildPreviewState(species,behavior);

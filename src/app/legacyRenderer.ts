@@ -124,6 +124,9 @@ const sheetCache=new Map<string,HTMLImageElement>();
 
 /** Kick off an async load for a sheet image; drawing silently falls back until ready. */
 export function preloadSheet(src:string):void{
+  // Local packs cannot fetch remote resources on load or restore.
+  if(!/^sheets\/[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.(?:png|gif|webp)$/i.test(src)&&
+     !/^data:image\/(?:png|gif|webp);base64,[a-zA-Z0-9+/=]+$/i.test(src))return;
   if(sheetCache.has(src))return;
   const img=new Image();
   img.src=src.startsWith("sheets/")?asset(src):src;

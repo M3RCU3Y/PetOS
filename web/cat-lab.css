@@ -6,7 +6,7 @@
 *{box-sizing:border-box}
 body{
   margin:0;color:var(--ink);font:16px/1.35 Dot,monospace;min-height:100dvh;
-  background:linear-gradient(#12265740,#0f1d433b),url(sheets/night-city.png) center/cover fixed #1a3271;
+  background:repeating-linear-gradient(90deg,#10083318 0 2px,transparent 2px 24px),repeating-linear-gradient(0deg,#10083318 0 2px,transparent 2px 24px),linear-gradient(#423764,#a3687a) fixed;
   display:grid;align-items:center;padding:clamp(12px,3.3vh,44px) 18px
 }
 /* Leave the 768 px canvas at 1:1 on wide screens. */

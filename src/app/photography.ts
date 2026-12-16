@@ -32,7 +32,7 @@ function saveImage(url:string,extension:string){
 // Read only our own pixel canvas and wallpaper. No DOM or monitor capture.
 export function setupPhotos(renderer:PixelRenderer,sim:PetOSSimulation,settings:PetOSSettings){
   const get=<T extends HTMLElement=HTMLElement>(id:string)=>document.querySelector<T>("#"+id)!;
-  const frame=get("viewfinder"),live=get<HTMLCanvasElement>("photo-live"),sky=get<HTMLImageElement>("sky");
+  const frame=get("viewfinder"),live=get<HTMLCanvasElement>("photo-live");
   const sea=get<HTMLCanvasElement>("harbor");
   const subject=get<HTMLSelectElement>("photo-subject"),print=get<HTMLImageElement>("photo-print");
   const status=get("photo-status"),gallery=get("photo-gallery"),tag=get("photo-source");
@@ -64,12 +64,6 @@ export function setupPhotos(renderer:PixelRenderer,sim:PetOSSimulation,settings:
     if(!sea.hidden){
       ctx.drawImage(sea,crop.x*sea.width/view.width,crop.y*sea.height/view.height,
         crop.width*sea.width/view.width,crop.height*sea.height/view.height,0,0,w,h);
-    }else if(sky.naturalWidth&&!document.body.classList.contains("overlay")){
-      const box=sky.getBoundingClientRect();
-      const sx=sky.naturalWidth/box.width,sy=sky.naturalHeight/box.height;
-      ctx.filter="saturate(.76)";
-      ctx.drawImage(sky,(crop.x-box.x)*sx,(crop.y-box.y)*sy,crop.width*sx,crop.height*sy,0,0,w,h);
-      ctx.filter="none";
     }
     ctx.drawImage(src,crop.x*dx,crop.y*dy,crop.width*dx,crop.height*dy,0,0,w,h);
   }

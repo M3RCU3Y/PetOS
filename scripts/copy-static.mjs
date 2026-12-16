@@ -5,16 +5,19 @@ await mkdir(out, { recursive: true });
 await cp(new URL("web/index.html", root), new URL("index.html", out));
 await cp(new URL("web/cat-lab.html", root), new URL("cat-lab.html", out));
 await cp(new URL("web/cat-lab.css", root), new URL("cat-lab.css", out));
-await cp(new URL("web/styles.css", root), new URL("styles.css", out));
+
 await cp(new URL("web/creator.css", root), new URL("creator.css", out));
 await cp(new URL("web/packs", root), new URL("packs", out), { recursive: true, filter:path=>!path.endsWith("cat-pixel.json") });
-await cp(new URL("web/sheets", root), new URL("sheets", out), { recursive: true, filter: path=>!/(?:cozy-[^/\\]+|reference-orange-cat|cat-sample)\.png$/i.test(path) });
+await cp(new URL("web/sheets", root), new URL("sheets", out), { recursive: true, filter: path=>!/(?:cozy-[^/\\]+|reference-orange-cat|night-city|desktop-icons|cat-sample)\.png$/i.test(path) });
 
 await mkdir(new URL("fonts/", out), { recursive: true });
 await cp(new URL("node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2", root), new URL("fonts/manrope.woff2", out));
 await cp(new URL("node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2", root), new URL("fonts/dm-sans.woff2", out));
 
 await cp(new URL("web/desktop.css",root),new URL("desktop.css",out));
+for (const font of ["dm-sans","manrope"]) {
+  await cp(new URL("node_modules/@fontsource-variable/"+font+"/LICENSE",root),new URL("fonts/"+font+".txt",out));
+}
 for (const font of ["silkscreen","dotgothic16","ibm-plex-mono","press-start-2p"]) {
   const source=new URL("node_modules/@fontsource/"+font+"/",root);
   await cp(new URL("files/"+font+"-latin-400-normal.woff2",source),new URL("fonts/"+font+".woff2",out));

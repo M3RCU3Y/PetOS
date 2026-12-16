@@ -50,12 +50,30 @@ export class Pet {
   private strollUntil = 0;
 
   /** A short interaction gets priority over routines, then autonomy resumes. */
-  invite(behavior: "play_toy" | "eat" | "drink" | "groom" | "seek_user" | "stretch" | "sit", now: number, duration: number, targetId?: string, point?: {x:number;y:number}): void {
+  invite(behavior: "run" | "stalk" | "play_toy" | "eat" | "drink" | "groom" | "seek_user" | "stretch" | "sit", now: number, duration: number, targetId?: string, point?: {x:number;y:number}): void {
     const decision: Decision = {behavior, reason:"invited by you", score:1, allScores:[],
       ...(targetId ? {targetId} : {}), ...(point ? {targetPosition:point} : {})};
     this.request = {decision, until:now+duration};
     this.state.behaviorSinceMs = now;
     this.state.lastInteractionMs = now;
+  }
+
+  /** Finish a round of the room game. No temporary toy is saved in the habitat. */
+  catchPaperFish(now:number,finished:boolean){
+    const s=this.state;
+    this.invite("play_toy",now,680);
+    s.behavior="play_toy";
+    s.behaviorTargetId=null;
+    s.body.target=null;
+    s.body.velocity.x=0;
+    s.lastBatMs=now;
+    s.drives.play=clamp(s.drives.play-.085);
+    s.bond=clamp(s.bond+.008);
+    s.affect.valence=clamp(s.affect.valence+.12,-1,1);
+    if(finished){
+      this.remember({kind:"play",atMs:now,valence:.9,salience:.8,note:"Caught three paper fish"});
+      this.diary.record({petId:s.id,atMs:now,kind:"milestone",title:"A perfect catch",detail:s.name+" folded three little fish windows with one paw."});
+    }
   }
 
   get napping(){return this.state.behavior==="sleep"||!!this.request?.nap;}
@@ -124,9 +142,18 @@ export class Pet {
     }
     const quiet=world.focusWork&&!this.request&&!this.state.body.held &&
       this.state.drives.hunger<.75 && this.state.drives.thirst<.75;
-    const routineStep=this.request||quiet ? null : this.routines.tick(this.state,world,world.nowMs);
+    // Give newly adopted housemates a moment to settle. A shared clock
+    // should never put an entire litter through the same routine in sync.
+    const s=this.state,p=s.personality;
+    const stagger=world.nearbyPets.length>0?7+(1-p.energy)*19+hashString(s.id)%3100/1000:0;
+    const settling=stagger>0&&s.ageSeconds<4+p.patience*2&&s.behaviorSinceMs===s.adoptedAtMs&&
+      world.nowMs-s.adoptedAtMs<6000&&s.lastInteractionMs===s.adoptedAtMs&&
+      ["sit","idle","groom"].includes(s.behavior)&&!s.body.held&&s.drives.hunger<.55&&s.drives.thirst<.55;
+    const routineStep=this.request||quiet||s.ageSeconds<stagger ? null : this.routines.tick(s,world,world.nowMs);
     let decision:Decision = this.request?.nap?this.napDecision(world,this.request.nap):this.request?.decision ?? (quiet ? {
       behavior:this.state.drives.fatigue>.45?"sleep":"sit", reason:"keeping quiet during focus", score:1, allScores:[]
+    } : settling ? {
+      behavior:s.behavior,reason:"getting comfortable",score:1,allScores:[]
     } : routineStep ? {
       behavior:routineStep.behavior as Decision["behavior"],score:1,reason:routineStep.note,
       ...(routineStep.targetId?{targetId:routineStep.targetId}:{}),allScores:[]
@@ -177,9 +204,19 @@ export class Pet {
     if(seasonalEvent)this.state.drives.play=clamp(this.state.drives.play+(seasonalEvent.energyBonus??.0)*dt*.0008);
     const d=this.state.drives,p=this.state.personality,b=this.state.behavior;
     d.fatigue = clamp(d.fatigue + dt*(.00045 + p.energy*.0003) - (b==="sleep"?dt*.0085:0));
-    const contact=world.objects.some(o=>o.id===this.state.behaviorTargetId&&Math.hypot(o.position.x-this.state.body.position.x,o.position.y-this.state.body.position.y)<40);
-    d.hunger = clamp(d.hunger + dt*.00022 - (b==="eat"&&contact?dt*.035:0));
-    d.thirst = clamp(d.thirst + dt*.0003 - (b==="drink"&&contact?dt*.025:0));
+    const {body,behaviorTargetId}=this.state;
+    const meal=b==="eat"?"food":b==="drink"?"water":null;
+    const contact=meal&&!body.held&&body.grounded&&world.objects.some(o=>
+      o.id===behaviorTargetId&&o.kind==="bowl"&&o.contents===meal&&
+      Math.abs(o.position.x-body.position.x)<=24*(world.petScale??1)+7&&
+      Math.abs(o.position.y-body.position.y)<=20);
+    // Only active play time advances the needs. They plateau at a gentle
+    // request, even if there is no bowl. Keep older saves above that cap
+    // intact, so they can still choose and finish a meal.
+    const need=(v:number,rate:number,relief:number)=>
+      clamp(Math.min(Math.max(v,.68),v+dt*rate)-dt*relief);
+    d.hunger=need(d.hunger,.00022*(.7+.6*p.foodDrive),b==="eat"&&contact?.061:0);
+    d.thirst=need(d.thirst,.0003,b==="drink"&&contact?.056:0);
     d.play = clamp(d.play + dt*.00055*(.5+p.playfulness) - (["chase_cursor","play_toy","play_pet","zoomies","pounce","scratch"].includes(b)?dt*.005:0));
     d.social = clamp(d.social + dt*.00035*(.5+p.sociability) - (["seek_user","play_pet","greet_pet","follow_pet"].includes(b)?dt*.0035:0));
     d.curiosity = clamp(d.curiosity + dt*.00042*(.5+p.curiosity) - (["investigate","walk","perch"].includes(b)?dt*.0025:0));

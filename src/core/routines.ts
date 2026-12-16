@@ -1,4 +1,3 @@
-import { clamp } from "./math.js";
 import type { PetState, WorldSnapshot } from "./types.js";
 
 export interface RoutineStep {
@@ -105,6 +104,7 @@ export class RoutineManager {
 
     const hour = new Date(nowMs).getHours();
     for (const routine of ROUTINES) {
+      if (routine.id==="cat-zoomies"&&(state.personality.energy<.5||state.drives.fatigue>.65))continue;
       if (routine.species && !routine.species.includes(state.species)) continue;
       if (hour < routine.hourRange[0] || hour > routine.hourRange[1]) continue;
       const lastRun = this.lastCompletedAt.get(routine.id) ?? 0;
@@ -136,12 +136,19 @@ export class RoutineManager {
       targetId = step.targetFilter(world);
       const object=world.objects.find(o=>o.id===targetId);
       const distance=object ? Math.hypot(state.body.position.x-object.position.x,state.body.position.y-object.position.y) : Infinity;
-      if(!object || (step.behavior==="walk"&&distance<38)){
+      const occupied=object?.kind==="bed"&&world.nearbyPets.some(peer=>
+        Math.abs(peer.position.x-object.position.x)<85*(world.petScale??1)&&
+        Math.abs(peer.position.y-object.position.y)<42);
+      if(occupied&&step.behavior==="sleep")return {behavior:"sleep",targetId:null,note:"Napping beside a friend"};
+      if(!object || occupied || (step.behavior==="walk"&&distance<Math.max(38,28*(world.petScale??1)))){
         this.currentStepIndex++;
         this.stepStartedAt=nowMs;
         return this.advanceStep(world,nowMs,state);
       }
-      if(step.behavior==="sleep" && distance>48)return {behavior:"walk",targetId,note:"Finding the bed"};
+      if(step.behavior==="sleep" && distance>48){
+        if(nowMs-this.stepStartedAt>4500)return {behavior:"sleep",targetId:null,note:"Napping in a quiet spot"};
+        return {behavior:"walk",targetId,note:"Finding the bed"};
+      }
     }
     return { behavior: step.behavior, targetId, note: step.note };
   }

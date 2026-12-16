@@ -1,7 +1,7 @@
 import type { PetOSSettings, PetRecord, Rect, WorldObject } from "./types.js";
 
 export interface PersistedAppState { version:1; areas?:Rect[]; viewport?:{width:number;height:number}; pets:PetRecord[]; objects:WorldObject[]; settings:PetOSSettings; }
-export const DEFAULT_SETTINGS:PetOSSettings={enabled:true,interactionMode:false,debug:false,reducedMotion:false,privacyLevel:1,maxFps:60,sound:true,soundVolume:.7,quietHours:false,cortexProvider:"off",cortexApiKey:"",cortexModel:"",autostart:false,focusMode:false,focusWorkMinutes:25,focusBreakMinutes:5,updateManifestUrl:""};
+export const DEFAULT_SETTINGS:PetOSSettings={scene:"room",petSize:3,weather:"rainy",enabled:true,interactionMode:false,debug:false,reducedMotion:false,privacyLevel:0,maxFps:30,desktopMode:"room",windowLedges:false,followPointer:false,sound:true,soundVolume:.7,quietHours:false,cortexProvider:"off",cortexApiKey:"",cortexModel:"",autostart:false,focusMode:false,focusWorkMinutes:25,focusBreakMinutes:5,updateManifestUrl:""};
 export const APP_VERSION="0.2.0";
 
 /** Pure update-manifest comparison so it is unit-testable without network. */
@@ -32,8 +32,11 @@ function migrateSettings(raw: Partial<PetOSSettings> | undefined): PetOSSettings
     interactionMode: raw?.interactionMode ?? false,
     debug: raw?.debug ?? false,
     reducedMotion: raw?.reducedMotion ?? false,
-    privacyLevel: (raw?.privacyLevel ?? 1) as PetOSSettings["privacyLevel"],
-    maxFps: (raw?.maxFps ?? 60) as PetOSSettings["maxFps"],
+    privacyLevel: 0,
+    desktopMode:raw?.desktopMode==="overlay"?"overlay":"room",
+    windowLedges:raw?.windowLedges===true,
+    followPointer:raw?.followPointer===true,
+    maxFps: raw?.maxFps===60?60:30,
     sound: raw?.sound ?? true,
     soundVolume: typeof raw?.soundVolume === "number" ? Math.max(0, Math.min(1, raw.soundVolume)) : .7,
     quietHours: raw?.quietHours ?? false,
@@ -44,7 +47,7 @@ function migrateSettings(raw: Partial<PetOSSettings> | undefined): PetOSSettings
     focusMode: raw?.focusMode ?? false,
     ...(raw?.focusMode&&Number.isFinite(raw.focusStartedAt)?{focusStartedAt:raw.focusStartedAt!}:{}),
     ...(raw?.focusMode&&Number.isFinite(raw.focusPausedAt)?{focusPausedAt:raw.focusPausedAt!}:{}),
-    scene:raw?.scene==="sunset"||raw?.scene==="moonlight"?raw.scene:"rooftop",
+    scene:raw?.scene==="sunset"||raw?.scene==="moonlight"||raw?.scene==="room"?raw.scene:"rooftop",
     weather:raw?.weather==="clear"||raw?.weather==="snowy"?raw.weather:"rainy",
     focusWorkMinutes: Number.isFinite(raw?.focusWorkMinutes) ? Math.max(1, Math.min(120, raw!.focusWorkMinutes!)) : 25,
     focusBreakMinutes: Number.isFinite(raw?.focusBreakMinutes) ? Math.max(1, Math.min(60, raw!.focusBreakMinutes!)) : 5,
@@ -126,7 +129,7 @@ export class BrowserPersistence {
     if (!state) return "null";
     // Backups are commonly shared for troubleshooting. Provider credentials are
     // machine-local secrets and must never hitch a ride in an exported file.
-    return JSON.stringify({ ...state, settings: { ...state.settings, cortexApiKey: "" } }, null, 2);
+    return JSON.stringify({ ...state, settings: { ...state.settings, cortexApiKey: "", autostart:false, windowLedges:false, followPointer:false, desktopMode:"room" } }, null, 2);
   }
 
   static readBackup(json:string):LegacyState|null{
@@ -147,8 +150,8 @@ export class BrowserPersistence {
       const candidate=BrowserPersistence.readBackup(json);
       if(!candidate)return false;
       // Machine-specific consent and credentials belong to the destination.
-      const {cortexApiKey,cortexProvider,cortexModel,privacyLevel,autostart,updateManifestUrl}=this.load()?.settings??DEFAULT_SETTINGS;
-      const settings={...migrateSettings(candidate.settings),cortexApiKey,cortexProvider,cortexModel,privacyLevel,autostart,updateManifestUrl};
+      const {cortexApiKey,cortexProvider,cortexModel,privacyLevel,autostart,updateManifestUrl,windowLedges,followPointer,desktopMode}=this.load()?.settings??DEFAULT_SETTINGS;
+      const settings={...migrateSettings(candidate.settings),cortexApiKey,cortexProvider,cortexModel,privacyLevel,autostart,updateManifestUrl,windowLedges,followPointer,desktopMode};
       const before=localStorage.getItem(this.key);
       if(before)try{localStorage.setItem(this.backupKey,before);}catch{/* storage may be full */}
       localStorage.setItem(this.key, JSON.stringify({...candidate,settings}));

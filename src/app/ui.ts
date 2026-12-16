@@ -1,3 +1,6 @@
+import {LEO,TEMPERAMENTS} from "../core/companions.js";
+import {CAT_CLIPS,paintPixelFrame,type CatClip} from "./pixelCat.js";
+import {fitPreview} from "./renderer.js";
 import { extractPalette, extractMarkings } from "./photo.js";
 import type { PetOSSimulation } from "../core/simulation.js";
 import { petBadge } from "./petBadge.js";
@@ -13,9 +16,9 @@ const SPECIES_DEFAULTS:Record<string,any>=Object.fromEntries(Object.entries(SPEC
 type HabitatKind="bed"|"ball"|"box"|"food"|"water"|"scratcher"|"plant"|"perch"|"tunnel";
 
 export interface UIActions{
-  onToggleInteraction(enabled:boolean):void;onToggleDebug(enabled:boolean):void;onToggleEnabled(enabled:boolean):void;
+  onToggleDebug(enabled:boolean):void;onToggleEnabled(enabled:boolean):void;
   onAddPet(pack:PetPack,name:string):void;onRemovePet(id:string):void;onSelectPet(id:string):void;onAddObject(kind:HabitatKind):void;
-  onPrivacyLevel(level:0|1|2|3):void;onToggleSound(enabled:boolean):void;onSoundVolume(volume:number):void;onToggleQuietHours(enabled:boolean):void;
+  onToggleSound(enabled:boolean):void;onSoundVolume(volume:number):void;onToggleQuietHours(enabled:boolean):void;
   onCortexConfig(provider:"off"|"ollama"|"openai"|"openrouter"|"gemini"|"anthropic",apiKey:string,model:string):void;
   onToggleAutostart(enabled:boolean):void;
   onUpdateManifestUrl(url:string):void;onCheckUpdates():Promise<{status:"available"|"latest"|"error";message:string}>;
@@ -35,7 +38,7 @@ const PERSONALITY_TRAILS:Array<{key:string;label:string;left:string;right:string
 ];
 
 const LOOK_PRESETS:Array<{name:string;coat:string;accent:string;eye:string;markings:MarkingPattern}>=[
-  {name:"Marmalade",coat:"#d98742",accent:"#f2c287",eye:"#b8cc6b",markings:"tabby"},
+  {name:"Leo’s ginger",coat:LEO.coat,accent:LEO.accent,eye:LEO.eye,markings:"tabby"},
   {name:"Moon Tuxedo",coat:"#292a31",accent:"#f0ece3",eye:"#8fc79c",markings:"tuxedo"},
   {name:"Cream Biscuit",coat:"#c9a77f",accent:"#f1dbc0",eye:"#91ad6c",markings:"uniform"},
   {name:"Cocoa Patch",coat:"#795340",accent:"#dfb887",eye:"#d8b85f",markings:"patched"},
@@ -52,7 +55,10 @@ export class SettingsUI{
   private rosterKey=-1;
   private editing:{id:string;appearance:PetAppearance}|null=null;
   private previewStart=0;
-  private creatorState:CreatorState={species:"cat",name:"",coat:"#d98742",accent:"#f2c287",eye:"#b8cc6b",markings:"tabby",personality:{}};
+  private previewPaused=false;
+  private previewFrame=0;
+  private previewKey="";
+  private creatorState:CreatorState={...LOOK_PRESETS[0]!,species:"cat",name:"",personality:{...TEMPERAMENTS.Playful}};
   private examplesFor:Species|null=null;
 
   constructor(private readonly actions:UIActions,private readonly settings:PetOSSettings,persistence?:BrowserPersistence){
@@ -64,6 +70,8 @@ export class SettingsUI{
   private creatorAppearance():PetAppearance{
     const extras={
       ears:input<HTMLSelectElement>("ears").value as Extras["ears"],
+      build:input<HTMLSelectElement>("build").value as Extras["build"],
+      tail:input<HTMLSelectElement>("tail").value as Extras["tail"],
       charm:input<HTMLSelectElement>("charm").value as Extras["charm"]
     };
     return customizeCoat(this.creatorState.species,this.creatorState,extras,this.editing?.appearance);
@@ -77,11 +85,17 @@ export class SettingsUI{
     const {species,name}=this.creatorState;
     input<HTMLElement>("title").textContent=this.editing?"Edit pet":"Create a pet";
     input("create").textContent=this.editing?"Save changes":"Move in";
-    input("cancel").hidden=!this.editing;
+    input("cancel").hidden=false;
+    input("pose").value="idle";
+    this.previewPaused=this.settings.reducedMotion;
+    this.previewFrame=0;
+    this.previewKey="";
     input("species").hidden=!!this.editing;
     input("name").value=name;
-    input("ears").value=look?.ears??(look?.art==="orange"?"folded":"upright");
+    input("ears").value=look?.ears??"upright";
     input("charm").value=look?.charm??"none";
+    input("build").value=look?.build??"classic";
+    input("tail").value=look?.tail??"hook";
     document.querySelector<HTMLDetailsElement>("#personality")!.open=false;
     this.displaySpecies(species);
     this.syncCreatorInputs();
@@ -93,6 +107,7 @@ export class SettingsUI{
     }
     input("markings").closest("label")!.hidden=species!=="cat";
     document.querySelector<HTMLElement>("#cat-extras")!.hidden=species!=="cat";
+    input("motion").hidden=species!=="cat";
     this.bindCreatorSliders();
     this.updateCreatorCaption();
   }
@@ -114,7 +129,7 @@ export class SettingsUI{
     for(const b of presets.querySelectorAll("button"))b.setAttribute("aria-pressed",String(selected?.name===b.title));
     document.querySelector("#creator-preview-caption")!.textContent=selected?.name??"Custom coat";
     document.querySelector("#creator-markings-note")!.textContent="";
-    this.previewStart=performance.now();
+    this.previewKey="";
     this.paintPreview();
   }
   private syncCreatorInputs():void{
@@ -131,14 +146,63 @@ export class SettingsUI{
 
   private paintPreview(){
     const canvas=input<HTMLCanvasElement>("preview"),t=performance.now();
-    const reduced=this.settings.reducedMotion;
-    const behaviors=["idle","sit","groom","walk","sleep"];
-    const pose=reduced?"idle":behaviors[Math.floor((t-this.previewStart)/3600)%behaviors.length]!;
-    renderPetPreview(canvas,this.creatorState.species,this.creatorAppearance(),pose,t,undefined,reduced);
+    const {species}=this.creatorState;
+    const pose=input<HTMLSelectElement>("pose").value as CatClip||"idle";
+    const {frames,fps}=CAT_CLIPS[pose];
+    const paused=this.previewPaused||this.settings.reducedMotion;
+    const frame=paused?this.previewFrame:Math.floor((t-this.previewStart)*fps/1000)%frames;
+    this.previewFrame=frame;
+    input("playing").textContent=paused?"Play":"Pause";
+    input("playing").disabled=this.settings.reducedMotion;
+    input("playing").title=this.settings.reducedMotion?"Reduce motion is on. Step through frames manually.":"";
+    input("count").textContent=(frame+1)+" / "+frames;
+    if(!canvas.clientWidth)return;
+    fitPreview(canvas);
+    if(species!=="cat"){
+      const behaviors=["idle","sit","groom","walk","sleep"];
+      const behavior=paused?"idle":behaviors[Math.floor((t-this.previewStart)/3600)%behaviors.length]!;
+      renderPetPreview(canvas,species,this.creatorAppearance(),behavior,t,undefined,paused);
+      return;
+    }
+    const key=[pose,frame,canvas.width,canvas.height].join("/");
+    if(this.previewKey===key)return;
+    this.previewKey=key;
+    const ctx=canvas.getContext("2d")!;
+    const x=Math.round(canvas.width/2),y=Math.round(canvas.height*.87);
+    const unit=Math.max(1,Math.floor(Math.min(canvas.width/64,y/44)));
+    ctx.imageSmoothingEnabled=false;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle="#301e457a";
+    ctx.fillRect(x-17*unit,y-2*unit,34*unit,3*unit);
+    paintPixelFrame(ctx,this.creatorAppearance(),pose,frame,x,y,unit);
   }
   private startPreview(){
+    const pose=input<HTMLSelectElement>("pose");
+    for(const clip of Object.keys(CAT_CLIPS)){
+      const label=clip.charAt(0).toUpperCase()+clip.slice(1).replaceAll("_"," ");
+      pose.add(new Option(label,clip));
+    }
+    pose.onchange=()=>{
+      this.previewStart=performance.now();
+      this.previewFrame=0;
+      this.paintPreview();
+    };
+    input("playing").onclick=()=>{
+      if(this.settings.reducedMotion)return;
+      this.previewPaused=!this.previewPaused;
+      this.previewStart=performance.now()-1000*this.previewFrame/CAT_CLIPS[pose.value as CatClip].fps;
+      this.paintPreview();
+    };
+    input("step").onclick=()=>{
+      this.previewPaused=true;
+      this.previewFrame=(this.previewFrame+1)%CAT_CLIPS[pose.value as CatClip].frames;
+      this.paintPreview();
+    };
+    new ResizeObserver(()=>{
+      if(this.panel.dataset.page==="create")this.paintPreview();
+    }).observe(input("preview"));
     window.setInterval(()=>{
-      if(document.hidden||this.panel.hidden||this.panel.dataset.page!=="create"||this.settings.reducedMotion)return;
+      if(document.hidden||this.panel.hidden||this.panel.dataset.page!=="create"||this.settings.reducedMotion||this.previewPaused)return;
       this.paintPreview();
     },33);
   }
@@ -175,12 +239,11 @@ export class SettingsUI{
 
 
   private bind(settings:PetOSSettings):void{
-    const interaction=document.querySelector<HTMLInputElement>("#interaction-toggle")!,debug=document.querySelector<HTMLInputElement>("#debug-toggle")!,enabled=document.querySelector<HTMLInputElement>("#enabled-toggle")!;
-    interaction.checked=settings.interactionMode;debug.checked=settings.debug;enabled.checked=settings.enabled;
-    interaction.addEventListener("change",()=>this.actions.onToggleInteraction(interaction.checked));debug.addEventListener("change",()=>this.actions.onToggleDebug(debug.checked));enabled.addEventListener("change",()=>this.actions.onToggleEnabled(enabled.checked));
+    const debug=document.querySelector<HTMLInputElement>("#debug-toggle")!,enabled=document.querySelector<HTMLInputElement>("#enabled-toggle")!;
+    debug.checked=settings.debug;enabled.checked=settings.enabled;
+    debug.addEventListener("change",()=>this.actions.onToggleDebug(debug.checked));enabled.addEventListener("change",()=>this.actions.onToggleEnabled(enabled.checked));
     document.querySelector("#settings-close")!.addEventListener("click",()=>this.close());this.backdrop.addEventListener("click",()=>this.close());
     document.querySelector("#add-pet")!.addEventListener("click",()=>{const pack=this.allPacks().find(p=>p.id===this.packSelect.value)??BUILTIN_PACKS[0]!;const input=document.querySelector<HTMLInputElement>("#pet-name")!;const name=input.value.trim()||pack.name.split(" ")[0]||"Pet";this.actions.onAddPet(pack,name);input.value="";});
-    const privacy=document.querySelector<HTMLSelectElement>("#privacy-level")!;privacy.value=String(settings.privacyLevel);privacy.addEventListener("change",()=>this.actions.onPrivacyLevel(Number(privacy.value) as 0|1|2|3));
     document.querySelector("#reset-state")!.addEventListener("click",()=>{if(confirm("Reset all PetOS pets, memories and objects?"))this.actions.onReset();});
     const soundToggle=document.querySelector<HTMLInputElement>("#sound-toggle")!;
     const volume=document.querySelector<HTMLInputElement>("#sound-volume")!;
@@ -228,6 +291,7 @@ export class SettingsUI{
     const apply=()=>this.actions.onCortexConfig(provider.value as PetOSSettings["cortexProvider"],key.value.trim(),model.value.trim());
     provider.onchange=()=>{
       // Never pass a previous provider's key or model on to the next one.
+      document.querySelector<HTMLInputElement>("#allow-provider")!.checked=false;
       key.value=model.value="";
       showFields();apply();
     };
@@ -258,7 +322,7 @@ export class SettingsUI{
     for(const button of document.querySelectorAll('[data-open="create"]')){
       button.addEventListener("click",()=>{
         this.editing=null;
-        this.creatorState={...LOOK_PRESETS[0]!,species:"cat",name:"",personality:{}};
+        this.creatorState={...LOOK_PRESETS[0]!,species:"cat",name:"",personality:{...TEMPERAMENTS.Playful}};
         this.resetCreator();
       });
     }
@@ -279,7 +343,13 @@ export class SettingsUI{
       this.creatorState.markings=input("markings").value as MarkingPattern;
       this.updateCreatorCaption();
     };
-    for(const control of ["ears","charm"])input(control).onchange=()=>this.updateCreatorCaption();
+    for(const preset of this.panel.querySelectorAll<HTMLButtonElement>("[data-traits]")){
+      preset.onclick=()=>{
+        this.creatorState.personality={...TEMPERAMENTS[preset.dataset.traits!]};
+        this.bindCreatorSliders();
+      };
+    }
+    for(const control of ["ears","build","tail","charm"])input(control).onchange=()=>this.updateCreatorCaption();
     input("randomize").onclick=()=>{
       const choices=LOOK_PRESETS.filter(p=>p.name!==input("preview-caption").textContent);
       this.applyLook(choices[Math.floor(Math.random()*choices.length)]!);
@@ -306,7 +376,41 @@ export class SettingsUI{
     input("name").onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)input("create").click();};
   }
 
-  private bindCreatorSliders():void{const container=document.querySelector("#creator-sliders");if(!container)return;container.innerHTML=PERSONALITY_TRAILS.map(t=>{const val=this.creatorState.personality[t.key]??SPECIES_DEFAULTS[this.creatorState.species]?.[t.key]??.5;return`<div class="creator-slider"><label for="creator-${t.key}"><span>${t.label}</span><small>${t.left} to ${t.right}</small></label><input id="creator-${t.key}" type="range" min="0" max="1" step="0.01" value="${val}" data-trait="${t.key}"></div>`;}).join("");container.querySelectorAll<HTMLInputElement>("[data-trait]").forEach(input=>input.addEventListener("input",()=>{this.creatorState.personality[input.dataset.trait!]=Number(input.value);}));}
+  private syncTraits(){
+    for(const button of this.panel.querySelectorAll<HTMLButtonElement>("[data-traits]")){
+      const profile=TEMPERAMENTS[button.dataset.traits!]!;
+      const same=Object.entries(profile).every(([key,value])=>this.creatorState.personality[key]===value);
+      button.setAttribute("aria-pressed",String(same));
+    }
+  }
+
+  private bindCreatorSliders():void{
+    const container=document.querySelector("#creator-sliders")!;
+    const {personality,species}=this.creatorState;
+    container.replaceChildren();
+    for(const {key,label,left,right} of PERSONALITY_TRAILS){
+      const row=document.createElement("div"),control=document.createElement("input");
+      const title=document.createElement("label"),value=document.createElement("output");
+      const scale=document.createElement("small");
+      row.className="creator-slider";
+      control.type="range";
+      control.id="creator-"+key;
+      control.dataset.trait=key;
+      control.min="0";control.max="1";control.step=".01";
+      control.value=String(personality[key]??SPECIES_DEFAULTS[species]?.[key]??.5);
+      title.textContent=label;title.htmlFor=control.id;
+      scale.textContent=left+" to "+right;
+      control.setAttribute("aria-description",scale.textContent);
+      value.htmlFor.add(control.id);
+      const show=()=>{value.value=Math.round(Number(control.value)*100)+"%";};
+      show();
+      control.oninput=()=>{personality[key]=Number(control.value);show();this.syncTraits();};
+      row.append(title,value,control,scale);
+      container.append(row);
+    }
+    this.syncTraits();
+  }
+
   private async hashText(text:string):Promise<string>{try{const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));return[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,"0")).join("");}catch{return"unsigned";}}
   private allPacks():PetPack[]{
     // The bundled example sheet is for testing pack imports. Keep the

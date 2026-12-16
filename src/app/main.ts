@@ -1,3 +1,5 @@
+import { setupFishChase } from "./fishGame.js";
+import { STARTERS } from "../core/companions.js";
 import { browserArea, reflowDesktop, sameLayout, fitHabitat, usableViewport, type Viewport } from "./layout.js";
 import { Pet } from "../core/pet.js";
 import { PetOSSimulation, type DesktopFrame } from "../core/simulation.js";
@@ -5,7 +7,7 @@ import { BrowserPersistence, DEFAULT_SETTINGS, APP_VERSION, isUpdateAvailable } 
 import type { MonitorInfo, PetAppearance, PetOSSettings, PetState, Rect, Species, Vec2, WorldObject } from "../core/types.js";
 import { careSpot, placeObject, touchesObject, arrivalSpot, displayScale } from "../core/habitat.js";
 import type { PetPack } from "../core/packs.js";
-import { createDesktopBridge, rooftop, desktopSurfaces, type NativeDesktopSnapshot } from "./bridge.js";
+import { createDesktopBridge, rooftop, type DesktopMode, type TrayAction, type NativeDesktopSnapshot } from "./bridge.js";
 import { PixelRenderer } from "./renderer.js";
 import { SettingsUI } from "./ui.js";
 import { setupFocus } from "./focus.js";
@@ -23,8 +25,13 @@ import { setupPhotos } from "./photography.js";
 const canvas=document.querySelector<HTMLCanvasElement>("#pet-canvas")!;
 const renderer=new PixelRenderer(canvas);
 const bridge=createDesktopBridge();
+let desktopMode:DesktopMode="room",modeBusy=false,nativeHidden=false,modeEpoch=0;
+let holdTimer=0,holdPoint:Vec2|null=null;
+const providerConsent=document.querySelector<HTMLInputElement>("#allow-provider")!;
+providerConsent.checked=false;
 const persistence=new BrowserPersistence();
 const sim=new PetOSSimulation();
+let game:ReturnType<typeof setupFishChase>|undefined;
 let settings:PetOSSettings={...DEFAULT_SETTINGS};
 let lastFrame=performance.now(),lastSave=0,lastNativePoll=0,lastNative:NativeDesktopSnapshot|null=null,virtualBounds:Rect={x:0,y:0,width:innerWidth,height:innerHeight};
 const sound=new SoundEngine();sound.setEnabled(settings.sound);sound.setVolume(settings.soundVolume);sound.setQuietHours(settings.quietHours);
@@ -138,7 +145,12 @@ if(loaded){
   for(const obj of loaded.objects)sim.addObject(obj);
 }
 if(!loaded)settings.reducedMotion=matchMedia("(prefers-reduced-motion: reduce)").matches;
-settings.interactionMode=!bridge.native;
+settings.privacyLevel=0;
+settings.interactionMode=true;
+if(bridge.native){
+  try{settings.autostart=await bridge.getAutostart();}
+  catch{document.querySelector<HTMLInputElement>("#autostart-toggle")!.disabled=true;}
+}
 running=settings.enabled;
 sound.setEnabled(settings.sound);sound.setVolume(settings.soundVolume);sound.setQuietHours(settings.quietHours);
 cortex=createCortex(settings.cortexProvider,{apiKey:settings.cortexApiKey,model:settings.cortexModel});
@@ -162,18 +174,16 @@ function floorY(){
 await refreshNative(Infinity);
 lastNativePoll=-100;
 if(!loaded){
-  const defaults=[
-    {name:"Mochi",art:"orange",coat:"#d98742",accent:"#f2c287",playfulness:.86},
-    {name:"Sora",art:"colorpoint",coat:"#eadfc8",accent:"#705447",playfulness:.52},
-    {name:"Pepper",art:"gray",coat:"#89949f",accent:"#dce1e3",playfulness:.68}
-  ] as const;
   const area=primaryArea()??virtualBounds;
-  defaults.forEach((d,i)=>{
-    const x=area.x+area.width*(.2+i*.30);
-    const pet=new Pet({name:d.name,id:crypto.randomUUID(),species:"cat",x,y:floorY(),nowMs:Date.now(),
-      personality:{playfulness:d.playfulness,curiosity:.88-i*.15,affection:.8}});
+  STARTERS.forEach(({name,appearance,personality},i)=>{
+    const x=area.x+area.width*(.21+i*.29);
+    const pet=new Pet({name,id:crypto.randomUUID(),species:"cat",x,y:floorY(),nowMs:Date.now(),personality});
     pet.state.body.facing=i===2?-1:1;
-    sim.addPet(pet,{coat:d.coat,accent:d.accent,art:d.art,eye:"#8eaa8c",scale:1});
+    pet.state.drives.play=personality.playfulness*.68;
+    pet.state.drives.fatigue=.12+(1-personality.energy)*.28;
+    pet.state.drives.hunger=.18+personality.foodDrive*.21;
+    pet.state.behavior=i===0?"sit":i===1?"idle":"groom";
+    sim.addPet(pet,{...appearance});
   });
   if(sim.objects.length===0)addStarterHabitat("cat",{x:area.x+area.width*.5,y:floorY()});
   if(area.width<640)sim.objects.splice(0);
@@ -185,18 +195,26 @@ if(!loaded){
   persist();
 }
 const ui=new SettingsUI({
-  onToggleInteraction(enabled){settings.interactionMode=enabled;void bridge.setInteractionMode(enabled);document.body.classList.toggle("interaction",enabled);persist();},
   onToggleDebug(enabled){settings.debug=enabled;persist();},
-  onToggleEnabled(enabled){settings.enabled=enabled;running=enabled;if(!enabled){thoughts.clear();endLaser();}lastRenderAt=0;persist();},
+  onToggleEnabled(enabled){settings.enabled=enabled;running=enabled;if(!enabled){thoughts.clear();endLaser();game?.end();}lastRenderAt=0;persist();},
   onAddPet(pack,name){addPet(pack,name);},onSelectPet(id){desk.select(id);desk.open("pets");},
   onRemovePet(id){sim.removePet(id);prevBehaviors.delete(id);showPetSize();persist();ui.refreshPets(sim);},
   onAddObject(kind){const pet=[...sim.pets.values()][0];const p=pet?.state.body.position??{x:virtualBounds.x+virtualBounds.width/2,y:virtualBounds.y+virtualBounds.height*.8};const objectKind=kind==="food"||kind==="water"?"bowl":kind;const radius=kind==="bed"?38:kind==="box"?34:kind==="tunnel"?30:kind==="scratcher"?25:kind==="plant"?20:kind==="perch"?16:kind==="ball"?11:18;sim.addObject({id:crypto.randomUUID(),kind:objectKind,position:{x:p.x+80,y:p.y-(kind==="ball"?10:0)},radius,...(kind==="bed"?{comfort:.95}:{}),...(kind==="tunnel"?{comfort:.55}:{}),...((kind==="food"||kind==="water")?{contents:kind}:{})});persist();},
-  onPrivacyLevel(level){settings.privacyLevel=level;persist();},
   onToggleSound(enabled){settings.sound=enabled;sound.setEnabled(enabled);persist();},
   onSoundVolume(volume){settings.soundVolume=volume;sound.setVolume(volume);persist();},
   onToggleQuietHours(enabled){settings.quietHours=enabled;sound.setQuietHours(quietNow()||focusPhase==="work");persist();},
   onCortexConfig(provider,apiKey,model){settings.cortexProvider=provider;settings.cortexApiKey=apiKey;settings.cortexModel=model;cortex=createCortex(provider,{apiKey,model});persist();},
-  onToggleAutostart(enabled){settings.autostart=enabled;void bridge.setAutostart(enabled);persist();},
+  async onToggleAutostart(enabled){
+    if(!bridge.native)return;
+    const input=document.querySelector<HTMLInputElement>("#autostart-toggle")!;
+    input.disabled=true;
+    try{
+      await bridge.setAutostart(enabled);
+      settings.autostart=await bridge.getAutostart();
+      persist();
+    }catch{notify("Windows could not change the startup setting.");}
+    finally{input.checked=settings.autostart;input.disabled=false;}
+  },
   onUpdateManifestUrl(url){settings.updateManifestUrl=url;persist();},
   async onCheckUpdates(){const url=settings.updateManifestUrl;if(!url)return{status:"error" as const,message:"Set a manifest URL first."};try{const res=await fetch(url,{signal:AbortSignal.timeout(8000)});if(!res.ok)throw new Error(`HTTP ${res.status}`);const manifest=await res.json(),result=isUpdateAvailable(APP_VERSION,manifest);void sqlBridgeLog("info",`Update check: latest=${result.latest||"?"} available=${result.available}`);return result.available?{status:"available" as const,message:`Update available: v${result.latest}. ${result.notes}`.trim()}:{status:"latest" as const,message:result.latest?`You are on the latest version (v${APP_VERSION}).`:"Manifest did not contain a valid semver version."};}catch(err){return{status:"error" as const,message:`Check failed: ${String(err).slice(0,120)}`};}},
   onClose(){},
@@ -229,7 +247,15 @@ function welcome(pet:Pet){
   showPetSize();persist();desk.select(pet.state.id);desk.open("pets");notify(pet.state.name+" moved in");
 }
 const desk=setupDesktop(sim,settings,ui,care,()=>{
-  furniture.deselect();endLaser();
+  furniture.deselect();endLaser();game?.end();
+});
+game=setupFishChase(canvas,settings,{
+  select:()=>desk.choice(),
+  lane:()=>({width:virtualBounds.width,fit:petScale(),count:sim.pets.size}),
+  begin(){cancelDrag();thoughts.clear();interactions.hideMenu();desk.close(true);},
+  finish(){desk.open("pets");persist();},
+  caught(score){sound.catchNote(score);persist();},
+  notify
 });
 function endLaser(){
   if(interactions.getLaser().active)toggleLaser();
@@ -238,7 +264,7 @@ const laserEnd=document.querySelector<HTMLButtonElement>("#laser-stop")!;
 function toggleLaser(){
   if(!interactions.getLaser().active){
     if(!running){notify("Resume pets to play");return;}
-    cancelDrag();desk.close(true);
+    game?.end();cancelDrag();desk.close(true);
   }
   interactions.toggleLaser();
   laserEnd.hidden=!interactions.getLaser().active;
@@ -267,29 +293,110 @@ window.addEventListener("resize",showPetSize);
 const motion=document.querySelector<HTMLInputElement>("#motion-toggle")!;
 motion.checked=settings.reducedMotion;
 motion.onchange=()=>{settings.reducedMotion=motion.checked;persist();};
-const toggle=document.querySelector<HTMLInputElement>("#interaction-toggle")!;
-toggle.closest("label")!.hidden=true;
 document.querySelector("#autostart-toggle")!.closest("label")!.toggleAttribute("hidden",!bridge.native);
 const back=document.querySelector<HTMLButtonElement>("#return-overlay")!;
-back.hidden=!bridge.native;
 const done=document.querySelector<HTMLButtonElement>("#done")!;
+const desktopOptions=document.querySelector<HTMLElement>("#desktop-options")!;
+const follow=document.querySelector<HTMLInputElement>("#follow-pointer")!;
+const ledges=document.querySelector<HTMLInputElement>("#window-ledges")!;
+follow.checked=!!settings.followPointer;
+ledges.checked=!!settings.windowLedges;
+follow.onchange=()=>{settings.followPointer=follow.checked;persist();};
+ledges.onchange=()=>{settings.windowLedges=ledges.checked;persist();};
 document.body.classList.toggle("native",bridge.native);
-function interact(active:boolean,transparent=false){
+let releaseTimer=0,trayAvailable=false;
+let transitions=Promise.resolve();
+
+function clearGestures(){
+  game?.end();
   cancelDrag();
-  if(interactions.getLaser().active)toggleLaser();
-  done.hidden=!active||!transparent;
-  delete canvas.dataset.drawn;
+  endLaser();
+  clearInterval(releaseTimer);
+  interactions.hideMenu();
   furniture.deselect();
-  settings.interactionMode=active;
-  document.body.classList.toggle("interaction",active);
-  document.body.classList.toggle("overlay",!active||transparent);
-  void bridge.setInteractionMode(active);
-  if(active&&!transparent)desk.open("pets");else desk.close();
+  thoughts.clear();
+  document.body.classList.remove("quiet-screen");
+  done.hidden=true;
 }
-interact(!bridge.native);
-back.onclick=()=>interact(false);
-done.onclick=()=>interact(false);
-void bridge.onSettingsRequested(transparent=>interact(true,transparent));
+function requestMode(mode:DesktopMode,next=false){
+  if(mode!=="room"&&!trayAvailable)return;
+  // A quick second tray click supersedes an in-flight viewport sample.
+  const epoch=++modeEpoch;
+  modeBusy=true;
+  transitions=transitions.then(async()=>{
+    if(epoch!==modeEpoch)return;
+    clearGestures();
+    if(mode!=="room"){
+      desk.close();
+      document.body.classList.add("overlay");
+    }
+    try{
+      await bridge.setMode(mode,next);
+    }catch(error){
+      console.warn("Could not switch desktop mode",error);
+      mode="room";
+      try{await bridge.setMode("room");}
+      catch{
+        if(epoch===modeEpoch){nativeHidden=true;modeBusy=false;}
+        return;
+      }
+      notify("Desktop mode is unavailable. The room is still open.");
+    }
+    if(epoch!==modeEpoch)return;
+    desktopMode=mode;
+    nativeHidden=false;
+    settings.interactionMode=mode!=="overlay";
+    settings.desktopMode=mode==="room"?"room":"overlay";
+    document.body.dataset.mode=mode;
+    document.body.classList.toggle("interaction",settings.interactionMode);
+    document.body.classList.toggle("overlay",mode!=="room");
+    if(mode==="room")desk.open("pets");
+    if(mode==="interact"){
+      done.hidden=false;
+      done.focus({preventScroll:true});
+      const until=Date.now()+30000;
+      const count=()=>{
+        const seconds=Math.max(0,Math.ceil((until-Date.now())/1000));
+        done.textContent="Done · Esc · "+seconds+"s";
+        if(seconds===0)void requestMode("overlay");
+      };
+      count();
+      releaseTimer=window.setInterval(count,250);
+    }
+    lastNativePoll=-Infinity;
+    lastFrame=performance.now();
+    delete canvas.dataset.drawn;
+    modeBusy=false;
+    persist();
+  }).catch(err=>{
+    console.warn("Desktop controls unavailable",err);
+    if(epoch===modeEpoch)modeBusy=false;
+  });
+  return transitions;
+}
+function trayAction(action:TrayAction){
+  if(action==="mute"){document.querySelector<HTMLButtonElement>("#mute")!.click();return;}
+  if(action==="hide"){
+    ++modeEpoch;
+    nativeHidden=true;
+    modeBusy=false;
+    clearGestures();
+    persist();
+    return;
+  }
+  if(action==="next")void requestMode("overlay",true);
+  else if(action==="room"||action==="overlay"||action==="interact")void requestMode(action);
+}
+back.onclick=()=>void requestMode("overlay");
+document.querySelector<HTMLButtonElement>("#go-desktop")!.onclick=back.onclick;
+done.onclick=back.onclick;
+document.querySelector<HTMLButtonElement>("#next-display")!.onclick=()=>trayAction("next");
+if(bridge.native){
+  try{await bridge.onAction(trayAction);trayAvailable=true;}
+  catch{notify("The desktop tray is unavailable. You can still play in the room.");}
+}
+desktopOptions.hidden=back.hidden=!trayAvailable;
+await requestMode(trayAvailable&&settings.desktopMode==="overlay"?"overlay":"room");
 
 function addPet(pack:PetPack,name:string){
   moveIn(pack.species,name,pack.appearance,pack.personality);
@@ -321,10 +428,14 @@ function persist():void{
 }
 
 async function refreshNative(now:number):Promise<void>{
-  if(now-lastNativePoll<75)return;
+  const interval=desktopMode==="overlay"&&!settings.followPointer&&!settings.windowLedges?300:75;
+  if(now-lastNativePoll<interval)return;
+  const epoch=modeEpoch;
   lastNativePoll=now;
   try{
-    const snapshot=await bridge.snapshot();
+    const snapshot=await bridge.snapshot({ledges:!!settings.windowLedges,follow:!!settings.followPointer});
+    if(epoch!==modeEpoch||modeBusy||nativeHidden)return;
+    document.body.classList.toggle("quiet-screen",desktopMode==="overlay"&&snapshot.user_activity==="fullscreen");
     if(!snapshot.monitors.length)return;
     lastNative=snapshot;
     virtualBounds=boundsFromMonitors(snapshot.monitors);
@@ -341,14 +452,6 @@ async function refreshNative(now:number):Promise<void>{
         initialLayout=false;
       }
       return;
-    }
-    if(settings.interactionMode&&!document.body.classList.contains("overlay")){
-      // Only PetOS windows are visible while its wallpaper covers the desktop.
-      snapshot.windows=desktopSurfaces().map(w=>({...w,rect:{...w.rect,x:w.rect.x+virtualBounds.x,y:w.rect.y+virtualBounds.y}}));
-      const inset=Math.max(0,virtualBounds.height+virtualBounds.y-floorY());
-      const bar=document.getElementById("taskbar")!.offsetHeight;
-      document.body.style.setProperty("--native-inset",inset+"px");
-      for(const monitor of snapshot.monitors)monitor.workArea.height-=bar;
     }
     const next=snapshot.monitors.slice().sort((a,b)=>Number(b.primary)-Number(a.primary)||
       a.rect.x-b.rect.x||a.rect.y-b.rect.y).map(m=>m.workArea);
@@ -367,7 +470,7 @@ if("getBattery" in navigator){void(navigator as unknown as{getBattery():Promise<
 function mediaPlaying():boolean{try{return navigator.mediaSession?.playbackState==="playing";}catch{return false;}}
 
 function reflectCortex(pet:PetState){
-  if(!lastNative)return Promise.resolve({kind:"none" as const,confidence:0,note:""});
+  if(!providerConsent.checked||!lastNative)return Promise.resolve({kind:"none" as const,confidence:0,note:""});
   const context=applyPrivacy(settings.privacyLevel,{userActivity:lastNative.user_activity,foregroundApp:lastNative.foreground_app,windows:lastNative.windows});
   return cortex.reflect(pet,{
     ...interactionWorld(lastNative.cursor),...context,interactionMode:false,
@@ -385,21 +488,24 @@ function quietNow(){
 
 async function frame(now:number):Promise<void>{
   const dt=Math.min(100,now-lastFrame);const sleeping=sim.pets.size>0&&[...sim.pets.values()].every(p=>p.state.behavior==="sleep"&&!p.state.body.held);
-  const minFrameMs=sleeping?95:settings.maxFps===30?32:15;if(now-lastRenderAt<minFrameMs){requestAnimationFrame(frame);return;}lastRenderAt=now;lastFrame=now;
+  const minFrameMs=sleeping?95:settings.reducedMotion||settings.maxFps===30||desktopMode==="overlay"?32:15;if(now-lastRenderAt<minFrameMs){requestAnimationFrame(frame);return;}lastRenderAt=now;lastFrame=now;
   const nextPhase=updateFocusTimer(Date.now());
   const breakStarted=focusPhase==="work"&&nextPhase==="break";
   focusPhase=nextPhase;
   const validSize=bridge.native||usableViewport({width:innerWidth,height:innerHeight});
   const resized=!bridge.native && (viewport?.width!==innerWidth||viewport.height!==innerHeight);
-  if(!document.hidden && validSize && (running||!canvas.dataset.drawn||resized)){
+  if(!document.hidden&&!modeBusy&&!nativeHidden&&validSize&&(running||!canvas.dataset.drawn||resized||desktopMode==="overlay")){
     if(!canvas.dataset.drawn||resized)lastNativePoll=-Infinity;
-    canvas.dataset.drawn="1";await refreshNative(now);if(lastNative){
+    const frameEpoch=modeEpoch;
+    canvas.dataset.drawn="1";await refreshNative(now);
+    if(lastNative&&frameEpoch===modeEpoch&&!modeBusy&&!nativeHidden&&!document.body.classList.contains("quiet-screen")){
     const activity:DesktopFrame["userActivity"]=lastNative.locked?"idle":mediaPlaying()&&lastNative.user_activity==="active"?"media":lastNative.user_activity;
     const laser=interactions.getLaser(),cursorPosition=laser.active&&laser.position?{x:laser.position.x+virtualBounds.x,y:laser.position.y+virtualBounds.y}:lastNative.cursor;
     const privacy=applyPrivacy(settings.privacyLevel,{userActivity:activity,foregroundApp:lastNative.foreground_app,windows:lastNative.windows});
     const input:DesktopFrame={petScale:petScale(),nowMs:Date.now(),dtMs:dt,monitors:lastNative.monitors,windows:privacy.windows,cursorPosition,cursorSpeed:laser.active?900:lastNative.cursor_speed,cursorButtons:lastNative.cursor_buttons,userActivity:privacy.userActivity,foregroundApp:privacy.foregroundApp,secondsSinceNewWindow:lastNative.seconds_since_new_window,interactionMode:settings.interactionMode,idleSeconds:lastNative.idle_seconds??0,locked:lastNative.locked??false,batteryLevel,charging:batteryCharging,focusBreak:focusPhase==="break",focusWork:focusPhase==="work"};
     if(draggingObject)input.heldObjectId=draggingObject.id;
     const state=running?sim.tick(input):{pets:[...sim.pets.values()].map(p=>p.state),objects:sim.objects,decisions:{}};
+    if(running)game?.update(input.nowMs,dt);
     const focusGuard=focusPhase==="work"||activity==="fullscreen"||activity==="gaming"||activity==="presentation";
     sound.setQuietHours(quietNow()||focusGuard);
     if(breakStarted){
@@ -411,24 +517,23 @@ async function frame(now:number):Promise<void>{
       }
     }
     for(const pet of sim.pets.values()){const prev=prevBehaviors.get(pet.state.id);if(prev&&prev!==pet.state.behavior)sound.playBehaviorSound(pet.state.id,pet.state.species,pet.state.behavior);prevBehaviors.set(pet.state.id,pet.state.behavior);}
-    if(!running||focusGuard||lastNative.locked||lastNative.idle_seconds>120)thoughts.clear();
+    if(!running||game?.active||focusGuard||lastNative.locked||lastNative.idle_seconds>120)thoughts.clear();
     else{
-      void thoughts.consider(state.pets,now,settings.cortexProvider==="off"?undefined:reflectCortex);
+      void thoughts.consider(state.pets,now,!providerConsent.checked||settings.cortexProvider==="off"?undefined:reflectCortex);
       thoughts.update(state.pets,virtualBounds.x,virtualBounds.y,now,petScale());
     }
     const overlay=document.body.classList.contains("overlay");
     const rooftopY=floorY()-virtualBounds.y;
     if(!overlay)backdrop(now,virtualBounds.width,virtualBounds.height,rooftopY,focusGuard);
-    const sky=overlay||focusGuard?{}:{weather:settings.weather??"rainy",rooftopY};
+
     renderer.render({petScale:petScale(),pets:state.pets,appearances:sim.appearances,objects:state.objects,debug:settings.debug,
-      decisions:state.decisions,virtualBounds,cursor:lastNative?.cursor,...sky,reducedMotion:settings.reducedMotion});
+      decisions:state.decisions,virtualBounds,cursor:lastNative?.cursor,reducedMotion:settings.reducedMotion});
   }}
   updateViewfinder(now,virtualBounds);
-  if(now-lastSave>10_000&&running)persist();requestAnimationFrame(frame);
+  if(now-lastSave>10_000&&running&&!nativeHidden&&!document.hidden&&!modeBusy)persist();requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-let holdTimer=0,holdPoint:Vec2|null=null;
 function cancelHold(){clearTimeout(holdTimer);holdPoint=null;}
 canvas.addEventListener("pointerdown",e=>{
   if(!settings.interactionMode||e.button!==0||!running||!e.isPrimary||interactions.getLaser().active)return;
@@ -443,6 +548,7 @@ canvas.addEventListener("pointerdown",e=>{
   }
   if(!pet){
     draggingObject=objectAt(e.clientX,e.clientY);
+    if(!draggingObject&&desktopMode==="interact"){void requestMode("overlay");return;}
     if(draggingObject){
       sim.stopToy(draggingObject);
       dragOffset={x:draggingObject.position.x-virtualBounds.x-e.clientX,y:draggingObject.position.y-virtualBounds.y-e.clientY};
@@ -490,17 +596,20 @@ function cancelDrag(){
 }
 canvas.addEventListener("pointercancel",cancelDrag);
 canvas.addEventListener("contextmenu",cancelDrag);
-window.addEventListener("blur",cancelDrag);
+window.addEventListener("blur",()=>{
+  cancelDrag();
+  if(!modeBusy&&!nativeHidden&&desktopMode==="interact")void requestMode("overlay");
+});
 window.addEventListener("resize",()=>{delete canvas.dataset.drawn;});
 window.addEventListener("pagehide",persist);
 window.addEventListener("keydown",e=>{
   if(e.defaultPrevented)return;
-  if(bridge.native&&e.ctrlKey&&e.shiftKey&&e.code==="KeyP")interact(!settings.interactionMode);
-  if(e.ctrlKey&&e.shiftKey&&e.code==="KeyL"&&!e.repeat){e.preventDefault();toggleLaser();}
+  if(trayAvailable&&e.ctrlKey&&e.shiftKey&&e.code==="KeyP"&&!e.repeat){e.preventDefault();void requestMode(desktopMode==="room"?"overlay":"room");}
+  if(desktopMode==="room"&&e.ctrlKey&&e.shiftKey&&e.code==="KeyL"&&!e.repeat){e.preventDefault();toggleLaser();}
   if(e.code==="Escape"){
     if(furniture.active){furniture.deselect();notify("Placement cancelled");}
     else if(interactions.getLaser().active)toggleLaser();
-    else if(bridge.native)interact(false);
+    else if(desktopMode==="interact")void requestMode("overlay");
     else desk.escape();
   }
 });

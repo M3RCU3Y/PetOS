@@ -1,3 +1,5 @@
+import {installTiles} from "./icons.js";
+import {companionNote,temperament} from "../core/companions.js";
 import { companionFrame } from "./pixelCat.js";
 import {asset} from "./assets.js";
 import type { PetOSSimulation } from "../core/simulation.js";
@@ -11,7 +13,7 @@ const apps = {
   pets: ["My pets", "pets.exe", 0], habitat: ["Habitat", "habitat.exe", 1],
   diary: ["Diary", "diary.txt", 2], photos: ["Photos", "photos.exe", 3],
   focus: ["Focus", "focus.exe", 4], settings: ["Settings", "settings.sys", 5],
-  adopt: ["Manage pets", "adopt.exe", 7], create: ["Create a pet", "creator.exe", 0],
+  adopt: ["Manage pets", "adopt.exe", 7], create: ["Pet studio", "creator.exe", 0],
   packs: ["Pet packs", "packs.zip", 7]
 } as const;
 type App = keyof typeof apps;
@@ -26,7 +28,7 @@ const moods: Record<string,string> = {
 const get = <T extends HTMLElement=HTMLElement>(q:string)=>document.querySelector<T>(q)!;
 const icon = (name:string)=>'<img alt="" src="'+asset("icons/"+name+".svg")+'">';
 const art = (i:number)=>'<i aria-hidden="true" class="art a'+i+'"></i>';
-const shortcut = (key:App)=>'<button data-open="'+key+'">'+art(apps[key][2])+apps[key][0]+'</button>';
+const shortcut = (key:App)=>'<button data-open="'+key+'" aria-label="'+apps[key][0]+'" title="'+apps[key][0]+'">'+art(apps[key][2])+'<span>'+apps[key][0]+'</span></button>';
 const gauges=[
   {label:"Fullness",color:"#80d5a0",symbol:"M1 5h2V3h3V2h4v1h1V2h2v7h-2V8h-1v1H6V8H3V7H1z",detail:"M4 4h1v1H4zM8 4h1v3H8z"},
   {label:"Hydration",color:"#77cafa",symbol:"M6 1h2v2h1v1h1v2h1v4h-1v1H9v1H5v-1H4v-1H3V6h1V4h1V3h1z",detail:"M5 6h1V5h1v2H6v2H5z"},
@@ -47,6 +49,7 @@ export function notify(message:string) {
 
 export function setupDesktop(sim:PetOSSimulation, settings:PetOSSettings, ui:SettingsUI,
   care:(id:string,action:InteractionKind)=>void, cancel:()=>void) {
+  installTiles();
   const panel=get("#settings-panel"), task=get("#task"), start=get("#start"), menu=get("#start-menu");
   const portrait=get<HTMLCanvasElement>("#portrait canvas");
   let current:App="pets", selected="", minimized=false, moved=false;
@@ -55,9 +58,8 @@ export function setupDesktop(sim:PetOSSimulation, settings:PetOSSettings, ui:Set
   get("#meters").innerHTML=gauges.map(g=>
     '<label style="--fill:'+g.color+'">'+gaugeIcon(g)+g.label+'<span aria-hidden="true"></span>'+
     '<i><meter aria-label="'+g.label+'" min="0" max="100" value="0"></meter></i></label>').join("");
-  const moon=gaugeIcon({label:"Nap",color:"#ffd578",symbol:"M7 1h2v1H7v2H6v4h1v1h2v1h3v-1h1v2h-2v1H9v1H5v-1H3v-2H2V8H1V5h1V3h2V2h3z M10 4h1V3h1v1h1v1h-1v1h-1V5h-1z",detail:"M4 5h1v2H4z"});
   const sun=gaugeIcon({label:"Wake",color:"#ffbb54",symbol:"M6 1h2v2H6z M6 11h2v2H6z M1 6h2v2H1z M11 6h2v2h-2z M5 4h4v1h1v4H9v1H5V9H4V5h1z M2 2h2v2H2z M10 10h2v2h-2z M2 10h2v2H2z M10 2h2v2h-2z",detail:"M5 6h1V5h1v1H6v1H5z"});
-  const careIcons:Record<string,string>={Feed:art(8),Water:gaugeIcon(gauges[1]!),Play:art(9),Brush:art(10),Call:art(11),Nap:moon};
+  const careIcons:Record<string,string>={Feed:art(8),Water:art(12),Play:art(9),Brush:art(10),Call:art(11),Nap:art(13)};
   get("#care").innerHTML=Object.entries(careIcons).map(([label,image])=>
     '<button data-care="'+label.toLowerCase()+'">'+image+label+'</button>').join("");
   const restButton=get<HTMLButtonElement>("[data-care=nap]");
@@ -105,19 +107,29 @@ export function setupDesktop(sim:PetOSSimulation, settings:PetOSSettings, ui:Set
     resetPosition();
   };
   window.addEventListener("resize",resetPosition);
+  const shortcutsBar=get("#shortcuts");
+  function markTabs(){
+    for(const button of shortcutsBar.querySelectorAll("button")){
+      const active=button.dataset.open===current;
+      button.setAttribute("aria-pressed",String(active&&!panel.hidden));
+      button.classList.toggle("minimized",active&&minimized);
+    }
+    task.hidden=shortcuts.includes(current)||panel.hidden&&!minimized;
+  }
   function open(app:App) {
     cancel();
     setMenu(false);minimized=false;
     if(app!==current||!moved)resetPosition();
     current=app;
     panel.dataset.page=app;
-    get("#titlebar h1").textContent=apps[app][1];
-    task.innerHTML=art(apps[app][2])+apps[app][1];
+    get("#titlebar h1").textContent=apps[app][0];
+    task.innerHTML=art(apps[app][2])+apps[app][0];
+    task.setAttribute("aria-label",apps[app][0]);
     task.hidden=false;
     task.setAttribute("aria-pressed","true");
     panel.querySelectorAll<HTMLElement>("[data-app]").forEach(el=>el.hidden=el.dataset.app!==app);
     get("#window-content").scrollTop=0;
-    ui.open();
+    ui.open();markTabs();
     lastPortrait=-Infinity;
     refresh();
   }
@@ -126,15 +138,16 @@ export function setupDesktop(sim:PetOSSimulation, settings:PetOSSettings, ui:Set
     setMenu(false);
     task.hidden=!minimized;
     task.setAttribute("aria-pressed","false");
-    ui.close();
+    ui.close();markTabs();
   }
   get("#minimize").onclick=()=>close(true);
-  get("#settings-close").onclick=()=>{task.hidden=true;minimized=false;};
+  get("#settings-close").onclick=()=>{task.hidden=true;minimized=false;markTabs();};
   get("#settings-open").onclick=()=>open("settings");
   task.onclick=()=>minimized?open(current):close(true);
   document.addEventListener("click",e=>{
     const app=(e.target as HTMLElement).closest<HTMLElement>("[data-open]")?.dataset.open as App|undefined;
-    if(app)open(app);
+    if(app&&app===current&&!panel.hidden&&shortcutsBar.contains(e.target as Node))close(true);
+    else if(app)open(app);
   });
   const choice=()=>sim.pets.get(selected)??sim.pets.values().next().value;
   get("#edit-pet").onclick=()=>{
@@ -145,7 +158,7 @@ export function setupDesktop(sim:PetOSSimulation, settings:PetOSSettings, ui:Set
     ui.editPet(state,look);
     open("create");
   };
-  get("#creator-cancel").onclick=()=>open("pets");
+  get("#creator-cancel").onclick=()=>open(get("#creator-species").hidden?"pets":"adopt");
   let lineup=-1;
   function refreshPicker(){
     const picker=get("#pet-picker");
@@ -210,11 +223,19 @@ export function setupDesktop(sim:PetOSSimulation, settings:PetOSSettings, ui:Set
     const restAction=pet.napping?"wake":"nap";
     if(restButton.dataset.care!==restAction){
       restButton.dataset.care=restAction;
-      restButton.innerHTML=pet.napping?sun+"Wake":moon+"Nap";
+      restButton.innerHTML=pet.napping?sun+"Wake":art(13)+"Nap";
     }
 
     if(get("#pet-title").textContent!==state.name)get("#pet-title").textContent=state.name;
     get("#pet-title").title=state.name;
+    const note=temperament(state.personality)+" · "+companionNote(state);
+    if(get("#pet-trait").textContent!==note)get("#pet-trait").textContent=note;
+    const pat="Pet "+state.name;
+    if(get("#portrait").getAttribute("aria-label")!==pat){
+      get("#portrait").setAttribute("aria-label",pat);get("#portrait").title=pat+" · Tap twice to knead";
+    }
+    get("#play-trick").hidden=state.species!=="cat"||!!sim.appearances.get(state.id)?.sheet;
+    get("#care").querySelectorAll<HTMLButtonElement>("button").forEach(b=>b.disabled=!settings.enabled);
     get("#edit-pet").hidden=!!sim.appearances.get(state.id)?.sheet;
     refreshPicker();
     get<HTMLButtonElement>("#prev").disabled=get<HTMLButtonElement>("#next").disabled=sim.pets.size<2;
@@ -256,7 +277,7 @@ export function setupDesktop(sim:PetOSSimulation, settings:PetOSSettings, ui:Set
   }
   requestAnimationFrame(animatePortrait);
   window.setInterval(()=>{if(!document.hidden)refresh();},150);
-  return {open,close,select(id:string){selected=id;refresh();},escape(){
+  return {open,close,choice,select(id:string){selected=id;refresh();},escape(){
     if(!menu.hidden)setMenu(false);
     else if(!panel.hidden)close();
   }};

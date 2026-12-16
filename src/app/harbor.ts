@@ -1,10 +1,10 @@
 // A small, resolution-independent stage. All scenery is plotted in whole
 // pixels. The still layer is only rebuilt when the view or palette changes.
 export type HarborLight="sunset"|"moonlight";
-type Brush=Pick<CanvasRenderingContext2D,"fillRect"|"fillStyle">;
+export type Brush=Pick<CanvasRenderingContext2D,"fillRect"|"fillStyle">;
 const {round:r,sin,cos,abs,min,max,sqrt,floor}=Math;
 
-function mix(a:string,b:string,t:number){
+export function mix(a:string,b:string,t:number){
   const x=parseInt(a.slice(1),16),y=parseInt(b.slice(1),16);
   let result="#";
   for(const shift of [16,8,0]){
@@ -14,14 +14,14 @@ function mix(a:string,b:string,t:number){
   return result;
 }
 
-function dice(seed:number){
+export function dice(seed:number){
   return (n:number)=>{
     seed=(Math.imul(1664525,seed)+1013904223)>>>0;
     return floor(seed/4294967296*n);
   };
 }
 
-function brush(c:Brush){
+export function brush(c:Brush){
   function put(x:number,y:number,color:string,w=1,h=1){
     c.fillStyle=color;
     c.fillRect(r(x),r(y),max(1,r(w)),max(1,r(h)));

@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "clean": "node scripts/clean.mjs",
-    "build": "npm run clean && tsc -p tsconfig.json && node scripts/make-sample-sheets.mjs && node scripts/copy-static.mjs && node scripts/bundle-web.mjs",
+    "build": "npm run clean && tsc -p tsconfig.json && node scripts/pet-icons.mjs && node scripts/make-sample-sheets.mjs && node scripts/copy-static.mjs && node scripts/bundle-web.mjs",
     "test": "npm run build && node --test --test-concurrency=2 tests/*.test.mjs",
     "offline": "npm run build && node scripts/offline.mjs",
     "demo": "npm run build && node dist/src/demo.js",

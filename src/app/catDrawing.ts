@@ -22,14 +22,18 @@ export function mix(a:string,b:string,t:number){
 
 export function catPalette(a:PetAppearance):string[]{
   const honey=a.art==="orange", silver=a.art==="gray", point=a.art==="colorpoint";
+  // A warm coat needs red in the shadows. Neutral gray stripes make a
+  // ginger tabby look muddy. Retain the original orange pack's swatch.
+  const gingerCoat=a.markings==="tabby"&&!silver&&!point&&!darkCoat(a.coat)
+    &&parseInt(a.coat.slice(1,3),16)-parseInt(a.coat.slice(5),16)>70;
   const base=honey?"#ffc48b":silver?"#b9c2d6":point?"#ffead0":a.coat;
-  const bars=honey?"#d67b4b":silver?"#6d769b":point?"#996961":a.markings==="point"?a.accent:mix(base,"#513751",.52);
+  const bars=honey?"#d67b4b":silver?"#6d769b":point?"#996961":a.markings==="point"?a.accent:gingerCoat?mix(base,"#942938",.57):mix(base,"#513751",.52);
   const eyes=point?"#559ade":honey?"#b25a31":silver?"#ba7942":a.eye;
   const shadow=honey?"#eb965d":silver?"#9099b9":point?"#dfb391":mix(base,bars,.52);
   const bib=a.art==="custom"&&a.markings!=="patched"&&a.markings!=="point"&&a.markings!=="calico"
     ?a.markings==="tuxedo"?a.accent:mix(a.accent,"#fff5e5",.34)
     :"#fff1df";
-  return ["#000000",honey?"#5e3434":silver?"#343048":"#483142",
+  return ["#000000",gingerCoat?"#56283a":honey?"#5e3434":silver?"#343048":"#483142",
     honey?"#a05539":silver?"#535677":point?"#654051":mix(bars,"#402336",.54),bars,
     shadow,
     base,mix(base,"#fff3d6",.44),mix(base,"#fff9ea",.76),
@@ -91,13 +95,13 @@ export interface Pose {
   lift:number; reach:number; groom:number; hang:number; air:number; peek:number; climb:number;
   wag:number; flick:number; breath:number; blink:number; gaze:number; ears:number; tip:number;
   dip:number; arch:number; joy:number; carry:boolean; party:boolean;
-  wave:number; knead:number; yawn:number; tilt:number; flight:number; land:number; tailUp:number;
+  wave:number; knead:number; yawn:number; tilt:number; flight:number; land:number; tailUp:number; lick:number;
 }
 type Point=[number,number];
 type Pattern=NonNullable<PetAppearance["markings"]>;
 
 function drawFace(p:Pen,x:number,y:number,pose:Pose,pattern:Pattern,a:PetAppearance){
-  const folded=a.ears?a.ears==="folded":a.art==="orange";
+  const folded=a.ears==="folded", tufted=a.ears==="tufted";
   const tabby=pattern==="tabby",point=pattern==="point",patches=pattern==="patched";
   const dot=(dx:number,dy:number,col:number)=>p.dot(x+dx,y+dy,col);
   const bar=(start:number,end:number,dy:number,col:number)=>p.span(x+start,x+end,y+dy,col);
@@ -105,20 +109,33 @@ function drawFace(p:Pen,x:number,y:number,pose:Pose,pattern:Pattern,a:PetAppeara
   const tilt=r(pose.tilt);
   const aim=r(profile*1.55+pose.gaze*1.15+pose.dip*.5);
   const mid=aim;
-  // The ears, cheek outline and muzzle are separate. Folded ears overlap
-  // the forehead, while upright ears grow out of the top of the head.
+  // Draw from the outside of the pinna towards the crown. The lobes
+  // stay rooted in the skull when an ear swivels to follow a sound.
   const ear=(s:number)=>{
-    const lean=r(pose.ears*1.8+(s<0?pose.flick:0))+s*tilt;
+    const turn=pose.ears+(s<0?pose.flick:0);
     const outside=point?patch:pattern==="calico"?(s<0?accent:apricot):patches&&s<0?accent:fur;
-    const colours={"#":ink,h:point?accent:rim,l:point?stripe:light,f:outside,
-      s:point?deep:shade,d:point?ink:deep,p:blush,r:rose,w:inner};
+    const dark=outside!==fur;
+    const colours={"#":ink,h:dark?accent:rim,l:dark?outside:light,f:outside,
+      s:dark?deep:shade,d:dark?ink:deep,p:blush,r:rose,w:inner,t:cream};
     if(folded){
-      p.stamp(x+s*(13+lean),y-13+lean,[
+      p.stamp(x+s*13,y-13+s*tilt,[
         "...####","..#hhll#",".#hllffl","#hlffssf","#llfsddf","#lfddpsf","#sdrpsf.",".dsff..."
       ],colours,-s);
+    }else if(turn>.72){
+      p.stamp(x+s*15,y-12+s*tilt,[
+        "..######..","#hhllfff##","#lrrrpppff#",".#srrppwwlf",".#ssrrwpff.","..#ssfllf..","...#sfff..."
+      ],colours,-s);
+    }else if(turn>.32){
+      p.stamp(x+s*14,y-15+s*tilt,[
+        ".###.....","#hll###..","#lffllf#.","#lrrrflf#","#frrpppff#",".sfrppwwfl",".sfrpwttff",".ssfllfff.","..ssfllf.."
+      ],colours,-s);
     }else{
-      p.stamp(x+s*(12+lean),y-16+lean,[
-        "...##","..#hl#",".#hllf#",".#lrrfl#","#hlrpffl#","#hlrpwffl#","#slrpppfff#","#sfsrrpfffs","#ssfspsfff.",".#ssffff.."
+      p.stamp(x+s*12,y-18+s*tilt,[
+        "..hh......",".hllf.....",".lfflf....","hffrflf...","lfrprflf..",
+        "lfrpprflf.","lfrppppflf","sfrppwplff","ssfrpttllf","ssffwtllff",".sflflfff.",".sflff...."
+      ],colours,-s);
+      if(tufted)p.stamp(x+s*11,y-19+s*tilt,[
+        "l..l.","l.llf","sllff","slff.","sf..."
       ],colours,-s);
     }
   };
@@ -132,6 +149,13 @@ function drawFace(p:Pen,x:number,y:number,pose:Pose,pattern:Pattern,a:PetAppeara
     if(j<5)dot(-w,v,rim);
   });
   bar(-4,4,-11,rim);bar(-6,-3,-10,rim);
+  if(!folded){
+    for(const side of [-1,1]){
+      if(pose.ears+(side<0?pose.flick:0)>.32)continue;
+      const col=point?accent:pattern==="calico"?(side<0?accent:apricot):patches&&side<0?accent:fur;
+      p.stamp(x+side*11,y-11,["sprfl.", "spttfl","sfffl.",".sf..."],{s:col,p:blush,r:rose,t:inner,f:col,l:col===fur?light:col},-side);
+    }
+  }
   if(tabby){
     for(const s of [-1,0,1]){
       const k=aim+s*4;
@@ -170,10 +194,19 @@ function drawFace(p:Pen,x:number,y:number,pose:Pose,pattern:Pattern,a:PetAppeara
   }
   // Rounded cheeks and a pair of soft whisker pads. Keep the light
   // catching both eyes from the same direction as the head turns.
+  if(a.build==="plush"){
+    for(const side of [-1,1]){
+      p.stamp(x+side*14,y-3,["..ll.",".lll.","lfb..",".fff.","llff.",".lll.",".cll.",".ccc.","..ccc","...cc"],{l:light,b:bounce,f:fur,c:cream},-side);
+    }
+  }
   bar(-5,5,8,sockShade);bar(-8,8,7,cream);bar(-10,10,6,cream);
   bar(-11,11,5,cream);bar(-11,11,4,point?accent:light);
   bar(mid-5,mid+5,4,cream);bar(mid-4,mid+4,3,cream);
   bar(mid-2,mid+2,2,cream);
+  if(tabby||pattern==="tuxedo"||pattern==="calico"){
+    p.stamp(x+mid-5,y-1,[".....c.....","....ccc....","...ccwcc...","..ccwwwcc..",".cccwwwccc.","cccwwwwwccc"],
+      {c:cream,w:milk});
+  }
   for(const s of [-1,1]){
     const cx=mid+s*6,dy=s*tilt;
     p.stamp(x+s*14,y,[".ll","sll",".ss",".ll","..c","..c"],{s:point?shade:bounce,l:light,c:cream},-s);
@@ -190,7 +223,7 @@ function drawFace(p:Pen,x:number,y:number,pose:Pose,pattern:Pattern,a:PetAppeara
     }else{
       const squint=pose.blink>.33;
       const rows=squint?[".###.","#W###","#ii*#",".ddd."]:
-        [".ddd.","#WW##","#W###","####i","#i#i#","di*id",".###."];
+        [".###.","#WW##","#W###","####i","#i#i#","#i*i#",".###."];
       p.stamp(x+cx-2,y+dy+(squint?-2:-4),rows,{"#":eye,d:point?ink:deep,W:white,i:iris,"*":glint});
     }
     // Blush sits beside the eye, clear of its dark lower lid.
@@ -205,7 +238,7 @@ function drawFace(p:Pen,x:number,y:number,pose:Pose,pattern:Pattern,a:PetAppeara
       if(i>=12)dot(s*i,3+(i>13?1:0),i<14?deep:ink);
     }
   }
-  bar(mid-1,mid+1,1,nose);dot(mid,1,peach);dot(mid,2,nose);
+  bar(mid-1,mid+1,1,nose);dot(mid,1,blush);dot(mid,2,nose);
   dot(mid,3,ink);dot(mid-1,4,ink);dot(mid+1,4,ink);
   dot(mid-2,4,ink);dot(mid+2,4,ink);dot(mid-3,3,nose);dot(mid+3,3,nose);
   // A little pink tongue appears at the top of a yawn. The changing
@@ -219,6 +252,16 @@ function drawFace(p:Pen,x:number,y:number,pose:Pose,pattern:Pattern,a:PetAppeara
       if(j<height)bar(mid-1,mid+1,4+j,j===height-1?blush:rose);
     }
     if(height===4){dot(mid-1,5,milk);dot(mid+1,5,milk);}
+  }else if(pose.lick>.16){
+    if(pose.dip>.65){
+      const length=r(pose.lick*3);
+      for(let j=0;j<=length;j++){
+        bar(mid-1,mid+1,5+j,rose);dot(mid,5+j,blush);
+      }
+    }else{
+      const x=mid+1+r(pose.lick*2);
+      bar(mid+1,x,4,rose);bar(x-1,x,3,blush);dot(x-1,2,peach);
+    }
   }else if(pose.groom>.85||pose.dip>.9&&pose.tip>.1){bar(mid-1,mid+1,5,rose);dot(mid,6,blush);}
   if(pose.carry){
     p.oval(x+mid,y+7,3,3,ink);p.oval(x+mid,y+7,2,2,rose);bar(mid-1,mid,6,blush);
@@ -242,7 +285,8 @@ export function catHead(a:PetAppearance,pose:Pose){
   return p.finish();
 }
 
-function drawTail(p:Pen,root:Point,pose:Pose,pattern:Pattern,front:boolean,art:PetAppearance['art']){
+function drawTail(p:Pen,root:Point,pose:Pose,pattern:Pattern,front:boolean,appearance:PetAppearance){
+  const {art,tail}=appearance;
   const {sit,curl,low,wag,tip,run,air,hang,arch}=pose;
   const flat=max(sit,curl),out=max(low,run,air),down=max(hang,pose.climb);
   if(front&&flat<.55)return;
@@ -252,22 +296,40 @@ function drawTail(p:Pen,root:Point,pose:Pose,pattern:Pattern,front:boolean,art:P
     const q=controls[i+1]!;
     q[0]+=(u-q[0])*amount;q[1]+=(v-q[1])*amount;
   });
-  if(art==="orange")blend(.90,[[x-10,y-1],[-21,-3+wag*3],[-28+wag,-7+tip*2]]);
-  if(art==="orange")blend(pose.tailUp,[[x-12,y-2],[-28,y-5+wag*2],[-26+wag,y-9+tip*2]]);
+  if(tail==="low")blend(.94,[[x-10,y-1],[-21,-3+wag*3],[-26+wag,-9+tip*2]]);
+  if(tail==="low")blend(pose.tailUp,[[x-12,y-2],[-28,y-5+wag*2],[-26+wag,y-9+tip*2]]);
   if(art==="colorpoint")blend(1,[[-26,y+4],[-29+wag*2,-28],[-21+wag*3,-32+tip*3]]);
+  if(tail==="hook"||art==="orange"&&!tail){
+    // A question-mark tail. The tip answers the root a beat later.
+    blend(1,[[x-16,y+3],[-28+wag*2,-35+tip*2],[-20+wag*2,-34+tip*2]]);
+  }
   blend(out,[[x-5,y+2],[-26,y-7],[-27,y-3+4*tip]]);
   blend(arch,[[x-8,y-4],[-26,-31],[-24,-34]]);
   blend(down,[[x-7,y+2],[-18,-1],[-19+tip*3,-9]]);
   blend(flat,[[x-15,-8],[-20,-1],[-8+tip*2,-4+wag]]);
   blend(curl,[[-24,-6],[-15,-2],[-3+tip*2,-4]]);
   blend(pose.turn,[[x-3,y],[-5,-16],[-3,-14]]);
+  if(tail==="bob"){
+    blend(1,[[x-4,y+1],[x-8,y+1],[x-9,y-2+tip*2]]);
+    if(front)return;
+  }
   // Lay down the stroke, then paint a continuous band of colour along it.
-  const radius=2+r(max(arch,art==='colorpoint'?1-flat:0));
+  const radius=2+r(max(arch,(tail==='plume'||tail==='bob'||!tail&&art==='colorpoint')?1-flat:0));
   const track:Point[]=[];
   for(let i=0;i<=36;i++){
     const t=i/36,b=1-t;
     const value=(k:0|1)=>r(b*b*b*root[k]+3*b*b*t*controls[1]![k]+3*b*t*t*controls[2]![k]+t*t*t*controls[3]![k]);
-    track.push([value(0),value(1)]);
+    const px=max(-30+radius,min(29-radius,value(0)));
+    const py=max(-42+radius,min(-2-radius,value(1)));
+    track.push([px,py]);
+  }
+  if((tail==="hook"||art==="orange"&&!tail)&&!front){
+    const lift=(1-flat)*(1-out)*(1-down)*(1-arch)*(1-pose.turn);
+    const [u,v]=track.at(-1)!;
+    for(let i=1;i<=8;i++){
+      const angle=i*PI/10;
+      track.push([u+r(sin(angle)*lift*4),v+r((1-cos(angle))*lift*2.7)]);
+    }
   }
   const start=front?16:0;
   for(let i=start;i<track.length;i++){
@@ -430,13 +492,15 @@ export function drawCatPixels(a:PetAppearance,q:Pose){
   const wipe=q.groom*min(1,max(0,(.61-q.dip)*5));
   // The back rolls as weight changes legs. Keep the gaze level on a walk.
   const roll=sin(2*PI*step)*walk*.65, bound=run*walk*(1-cos(4*PI*step))*.7;
-  const hip:Point=[r((-11+sit*9+curl*4+up*9)*side),r(-17+sit*8+fold*8+up*6-bound-bow-arch*2+press*3)];
+  const plush=a.build==="plush", lean=a.build==="sleek";
+  const shape=(plush?1:lean?-1:0)*(1-rest)*(1-up);
+  const hip:Point=[r((-11+shape*2+sit*9+curl*4+up*9)*side),r(-17+shape*1.4+sit*8+fold*8+up*6-bound-bow-arch*2+press*3)];
   const shoulder:Point=[r((8-sit*7-curl*5-up*8+air*2)*side),r(-16-sit+fold*8+bow*5-up*5-roll-bound-arch*2+press*5)];
   const [hx,hy]=hip,[sx,sy]=shoulder;
   const haunch:Point=[hx,hy+r(roll)];
-  const headX=r((12-11*sit-5*curl-11*up+bow*2+q.dip+air*2-11*peek+walk+q.wave*2)*side);
-  const headRoom=q.party?-24:a.charm==="sprout"?-25:-26;
-  const headY=max(headRoom,r(-23+fold*11-sit*2+bow*9+q.dip*12-up*3+peek*13-arch*2-q.breath+q.joy*1.5-2*q.yawn-bound+press*5+air*q.flight*2));
+  const headX=min(15,r((12-shape-11*sit-5*curl-11*up+bow*2+q.dip+air*2-11*peek+walk+q.wave*2)*side));
+  const headRoom=(a.ears==="tufted"?-23:-24)+Math.abs(r(q.tilt));
+  const headY=max(headRoom,r(-22+shape+fold*11-sit*2+bow*9+q.dip*12-up*3+peek*13-arch*2-q.breath+q.joy*1.5-2*q.yawn-bound+press*5+air*q.flight*2));
   if(peek>.6){
     drawFace(p,headX,headY,q,pattern,a);
     for(const s of [-1,1]){p.oval(s*8,-3,3,1,cream);p.dot(s*8,-2,sockShade);}
@@ -456,7 +520,7 @@ export function drawCatPixels(a:PetAppearance,q:Pose){
       x+=lift*(far?.85:-.85);
     }
     if(front&&!far){
-      x+=q.reach*6+q.groom*8+wipe*5-q.wave*6;
+      x+=q.reach*19+q.groom*8+wipe*5-q.wave*6;
       y-=q.lift*9+q.groom*10+q.wave*13;
     }
     if(air){
@@ -474,7 +538,7 @@ export function drawCatPixels(a:PetAppearance,q:Pose){
   const farFore=foot(true,true);
   const left:Point=[sx-r(4*forward),sy],right:Point=[sx+r(3*forward),sy];
   const tailRoot:Point=[hx-3,hy+1];
-  drawTail(p,tailRoot,q,pattern,false,a.art);
+  drawTail(p,tailRoot,q,pattern,false,a);
   leg(p,hip,foot(false,true),false,true,pattern);
   leg(p,right,farFore,true,true,pattern);
   // One coat over a continuous spine, with small scallops along the bib.
@@ -482,6 +546,10 @@ export function drawCatPixels(a:PetAppearance,q:Pose){
   const spineY=r((hy+sy)/2-arch*3-q.breath);
   const backY=spineY-8;
   const spineWidth=14-r(max(5*up+3*sit,5*q.turn));
+  if(plush&&rest<.5&&up<.3){
+    p.oval(center,spineY,spineWidth,10,shade);
+    p.oval(center,spineY-1,spineWidth,9,fur);
+  }
   p.oval(center,spineY,spineWidth,8,shade);
   p.oval(center,spineY-1,spineWidth,7,fur);
   p.oval(hx,hy,8,9,shade);p.oval(hx,hy-1,8,8,fur);
@@ -554,15 +622,35 @@ export function drawCatPixels(a:PetAppearance,q:Pose){
   if(pattern==="tabby"&&sit<.5){
     p.stamp(sx-4,sy+1,["ssb.",".dds","..sb"],{d:stripe,s:shade,b:bounce});
   }
-  drawTail(p,tailRoot,q,pattern,true,a.art);
+  drawTail(p,tailRoot,q,pattern,true,a);
   drawFace(p,headX,headY,q,pattern,a);
   if(q.wave>.42)wavingPaw(p,fore[0],fore[1]);
+  if(q.reach>.26&&q.groom<.3&&q.hang<.3&&q.turn<.4){
+    // The near paw sweeps *in front* of the chin. Show the underside
+    // at full extension, with a warm rim and three little toe beans.
+    const u=min(26,fore[0]),v=max(-11,fore[1]);
+    const length=max(1,u-sx);
+    for(let i=0;i<=length;i++){
+      const y=r(-6+(v+6)*i/length);
+      p.oval(sx+i,y,2,2,shade);
+      p.oval(sx+i,y-1,2,1,i<length*.63?fur:light);
+    }
+    p.stamp(u-3,v-3,["..ddd..",".dwwmd.","dwwmmmd","dwmmmsd","dmmsmsd",".dsssd.","..ddd.."],
+      {d:deep,w:milk,m:cream,s:sockShade});
+    if(q.reach>.76)p.stamp(u-2,v-1,["r.r.r",".ppp.",".rrr."],{r:rose,p:blush});
+  }
   if(Math.abs(q.knead)>.45){
     const [x,y]=q.knead>0?farFore:fore;
     p.stamp(x-3,y-2,["..ddd..",".dwwwd.","dwmrmwd","dwrprwd",".dmmmd.","..ddd.."],
       {d:deep,m:cream,w:milk,r:rose,p:blush});
   }
-  if(curl>.75){
+  if(curl>.64&&curl<.89){
+    // One continuous bib in a loaf, with only the two toes peeking out.
+    p.oval(headX-4,-5,9,3,cream);
+    p.span(headX-10,headX+3,-2,sockShade);
+    for(const dx of [-6,1])paw(p,headX+dx,-3,false);
+  }
+  if(curl>=.89){
     // Rest the chin on two folded paws, just above the floor.
     for(const dx of [-4,4]){
       p.stamp(headX+dx-3,-5,["..sss..",".smmms.","smwwmms","smmsmms",".ddddd."],

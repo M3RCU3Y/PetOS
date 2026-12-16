@@ -1,3 +1,4 @@
+import {STARTERS} from "../core/companions.js";
 import {CAT_CLIPS, PIXEL_CAT, paintCatHead, paintPixelFrame, pixelCatAtlas, pixelHit, type CatClip} from "./pixelCat.js";
 import {strideLength} from "./catDrawing.js";
 import {animateHarbor, paintHarbor} from "./harbor.js";
@@ -8,9 +9,7 @@ import {PetOSSimulation} from "../core/simulation.js";
 import {calmDesktop} from "../core/world.js";
 
 const looks:typeof customLooks=[
-  {name:"Mochi",note:"Ginger tabby",appearance:{art:"orange",coat:"#d98742",accent:"#f2c287",eye:"#8eaa8c",scale:1}},
-  {name:"Sora",note:"Blue-eyed colorpoint",appearance:{art:"colorpoint",coat:"#eadfc8",accent:"#705447",eye:"#70b9e8",scale:1}},
-  {name:"Pepper",note:"Silver tabby",appearance:{art:"gray",coat:"#89949f",accent:"#dce1e3",eye:"#ffbd4b",scale:1}},
+  ...STARTERS,
   {name:"Poppy",note:"Calico with a bow",appearance:{art:"custom",markings:"calico",coat:"#fff1db",accent:"#564053",eye:"#c47a45",charm:"bow",scale:1}},
   ...customLooks.filter(look=>look.name!=="Mochi")
 ];

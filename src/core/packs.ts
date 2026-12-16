@@ -1,3 +1,4 @@
+import {LEO, STARTERS} from "./companions.js";
 import { KITTEN_LOOKS } from "./kittenLooks.js";
 import type { MarkingPattern, PetAppearance, Personality, SheetAnimation, SpriteSheet, Species } from "./types.js";
 
@@ -23,6 +24,8 @@ function validateSheet(value:unknown):SpriteSheet|null{
 export interface PetPack { id:string;name:string;version:string;species:Species;author:string;description:string;appearance:PetAppearance;personality?:Partial<Personality>;tags:string[]; }
 
 export const BUILTIN_PACKS:PetPack[]=[
+  {id:"cat-leo",name:"Leo · ginger tabby",version:"1.0.0",species:"cat",author:"PetOS",description:STARTERS[0]!.note,
+   appearance:{...LEO},personality:{...STARTERS[0]!.personality},tags:["cat","tabby","starter"]},
   ...KITTEN_LOOKS.map((look,index)=>({id:`kitten-${look.name.toLowerCase()}`,name:`${look.name} · pixel cat`,version:"1.0.0",species:"cat" as const,author:"PetOS",description:look.note,appearance:{...look.appearance},personality:{affection:.85,curiosity:.60+index*.05,playfulness:.75-index*.04},tags:["cat","pixel","2d"]})),
   {id:"cat-orange",name:"Orange Tabby",version:"1.0.0",species:"cat",author:"PetOS",description:"Curious, energetic orange cat.",appearance:{art:"orange",coat:"#d77b36",accent:"#f2bf7d",eye:"#d9ef73",scale:1,markings:"tabby"},personality:{curiosity:.92,playfulness:.88,energy:.68},tags:["cat","orange","starter"]},
   {id:"cat-tuxedo",name:"Tuxedo Cat",version:"1.0.0",species:"cat",author:"PetOS",description:"Confident black-and-white cat.",appearance:{art:"custom",coat:"#25252d",accent:"#f0ede5",eye:"#8bd6a1",scale:1,markings:"tuxedo"},personality:{boldness:.72,affection:.7},tags:["cat","tuxedo"]},

@@ -88,6 +88,25 @@ export class SoundEngine{
     for(const osc of [fundamental,harmonic,lfo]){osc.start(start);osc.stop(start+duration);}
   }
 
+  catchNote(score:number):void{
+    if(!this.enabled||this.quietHours||!this.volume)return;
+    try{
+      const ctx=this.ensureContext(),start=ctx.currentTime;
+      const notes=score===3?[659.26,783.99,1046.5]:[score===1?392:523.25];
+      notes.forEach((frequency,index)=>{
+        const at=start+index*.095;
+        const osc=ctx.createOscillator(),gain=ctx.createGain();
+        osc.type="sine";
+        osc.frequency.value=frequency;
+        gain.gain.setValueAtTime(.001,at);
+        gain.gain.linearRampToValueAtTime(.085,at+.008);
+        gain.gain.exponentialRampToValueAtTime(.001,at+.25);
+        osc.connect(gain);gain.connect(this.masterGain!);
+        osc.start(at);osc.stop(at+.26);
+      });
+    }catch{/* An unavailable output device never interrupts a game. */}
+  }
+
   play(petId:string,species:string,event:SoundEvent):void{
     if(!this.enabled||this.quietHours)return;
     const key=`${petId}:${event}`,now=performance.now();

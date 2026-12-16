@@ -55,7 +55,9 @@ export interface SpriteSheet { src:string;frameWidth:number;frameHeight:number;f
 export interface PetAppearance {
   art?:"custom"|"orange"|"gray"|"colorpoint";
   coat:string;accent:string;eye:string;scale:number;sheet?:SpriteSheet;markings?:MarkingPattern;
-  ears?:"folded"|"upright";
+  ears?:"folded"|"upright"|"tufted";
+  build?:"classic"|"plush"|"sleek";
+  tail?:"hook"|"plume"|"low"|"bob";
   charm?:"bow"|"daisy"|"sprout"|"none";
 }
 export interface PetRecord { save:PetSave;appearance:PetAppearance;diary?:unknown;routines?:unknown; }
@@ -64,8 +66,9 @@ export interface PetOSSettings {
   petSize?:1|2|3;
   focusStartedAt?:number;
   focusPausedAt?:number;
-  scene?:"rooftop"|"sunset"|"moonlight";
+  scene?:"room"|"rooftop"|"sunset"|"moonlight";
   weather?:"clear"|"rainy"|"snowy";
+  desktopMode?:"room"|"overlay";windowLedges?:boolean;followPointer?:boolean;
   enabled:boolean;interactionMode:boolean;debug:boolean;reducedMotion:boolean;privacyLevel:0|1|2|3;maxFps:30|60;sound:boolean;soundVolume:number;quietHours:boolean;
   cortexProvider:"off"|"ollama"|"openai"|"openrouter"|"gemini"|"anthropic";cortexApiKey:string;cortexModel:string;autostart:boolean;focusMode:boolean;focusWorkMinutes:number;focusBreakMinutes:number;
   /** Optional JSON manifest URL for the update checker: {"version":"x.y.z","notes":"..."} */

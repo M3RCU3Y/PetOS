@@ -1,233 +1,475 @@
-use serde::Serialize;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize,
+    WebviewWindow,
+};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
-use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder};
 
-/// Best-effort breadcrumb/panic logging so runtime QA has a trail on disk.
 fn append_log_line(line: &str) {
     let dir = std::env::temp_dir().join("petos-logs");
     let _ = fs::create_dir_all(&dir);
-    let path: PathBuf = dir.join("petos.log");
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("petos.log"))
+    {
         let _ = writeln!(f, "{}", line);
     }
 }
 
 #[tauri::command]
-fn log_event(level: String, message: String) -> Result<(), String> {
+fn log_event(level: String, message: String) {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    append_log_line(&format!("[{stamp}] {level}: {message}"));
+    append_log_line(&format!(
+        "[{stamp}] {level}: {}",
+        message.chars().take(240).collect::<String>()
+    ));
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    #[default]
+    Room,
+    Overlay,
+    Interact,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Eq, PartialEq)]
+struct Rect {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+impl Rect {
+    fn work(m: &Monitor) -> Self {
+        let a = m.work_area();
+        Self {
+            x: a.position.x,
+            y: a.position.y,
+            width: a.size.width,
+            height: a.size.height,
+        }
+    }
+    fn screen(m: &Monitor) -> Self {
+        Self {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width,
+            height: m.size().height,
+        }
+    }
+    fn position(self) -> PhysicalPosition<i32> {
+        PhysicalPosition::new(self.x, self.y)
+    }
+    fn size(self) -> PhysicalSize<u32> {
+        PhysicalSize::new(self.width, self.height)
+    }
+    fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.x
+            && y >= self.y
+            && x < self.x + self.width as i32
+            && y < self.y + self.height as i32
+    }
+    fn covered_by(self, r: Rect) -> bool {
+        r.x <= self.x + 1
+            && r.y <= self.y + 1
+            && r.x + r.width as i32 >= self.x + self.width as i32 - 1
+            && r.y + r.height as i32 >= self.y + self.height as i32 - 1
+    }
+}
+
+#[derive(Default)]
+struct Desktop {
+    mode: Mode,
+    monitor: Option<Monitor>,
+    room: Option<Rect>,
+    layout_check: Option<Instant>,
+    release_at: Option<Instant>,
+}
+type State = Mutex<Desktop>;
+type Result<T> = std::result::Result<T, String>;
+fn err(e: tauri::Error) -> String {
+    e.to_string()
+}
+fn main_window(app: &AppHandle) -> Result<WebviewWindow> {
+    app.get_webview_window("main")
+        .ok_or_else(|| "PetOS window is unavailable".to_owned())
+}
+
+// Only our window moves. Remember the chosen display by its local name
+// during this session. A disconnected display falls back to the primary.
+fn display(w: &WebviewWindow, desk: &Desktop, next: bool) -> Result<Monitor> {
+    let mut choices = w.available_monitors().map_err(err)?;
+    choices.sort_by_key(|m| (m.position().x, m.position().y));
+    if choices.is_empty() {
+        return Err("No display available".into());
+    }
+    let current = if desk.mode == Mode::Room {
+        w.current_monitor().map_err(err)?
+    } else {
+        desk.monitor.clone()
+    };
+    if let Some(i) = choices.iter().position(|m| {
+        current.as_ref().is_some_and(|c| {
+            c.name().is_some() && c.name() == m.name()
+                || c.name().is_none() && c.position() == m.position()
+        })
+    }) {
+        return Ok(choices[(i + usize::from(next)) % choices.len()].clone());
+    }
+    Ok(w.primary_monitor()
+        .map_err(err)?
+        .unwrap_or_else(|| choices[0].clone()))
+}
+
+fn fit(w: &WebviewWindow, m: &Monitor) -> Result<()> {
+    let area = Rect::work(m);
+    // Moving between DPIs can trigger WM_DPICHANGED. Size in physical
+    // pixels after the move, then recheck against the OS on a slow timer.
+    if w.outer_position().map_err(err)? != area.position() {
+        w.set_position(area.position()).map_err(err)?;
+    }
+    if w.inner_size().map_err(err)? != area.size() {
+        w.set_size(area.size()).map_err(err)?;
+    }
     Ok(())
 }
 
-#[derive(Clone, Serialize, Debug)]
-struct Point { x: f64, y: f64 }
-#[derive(Clone, Serialize, Debug)]
-struct Rect { x: f64, y: f64, width: f64, height: f64 }
-#[derive(Clone, Serialize, Debug)]
-struct MonitorInfo {
-    id: String,
-    rect: Rect,
-    #[serde(rename = "workArea")]
-    work_area: Rect,
-    primary: bool,
-    #[serde(rename = "scaleFactor")]
-    scale_factor: f64,
-}
-#[derive(Clone, Serialize, Debug)]
-struct DesktopWindow { id: String, title: String, app: String, rect: Rect, visible: bool, foreground: bool, minimized: bool }
-#[derive(Clone, Serialize, Debug)]
-struct DesktopSnapshot {
-    monitors: Vec<MonitorInfo>, windows: Vec<DesktopWindow>, cursor: Point,
-    cursor_speed: f64, cursor_buttons: u32, foreground_app: Option<String>,
-    user_activity: String, seconds_since_new_window: f64,
-    idle_seconds: f64, locked: bool,
+fn place_room(w: &WebviewWindow, monitor: &Monitor, saved: Option<Rect>) -> Result<()> {
+    let area = Rect::work(monitor);
+    let s = monitor.scale_factor();
+    let width = saved
+        .map_or((1180. * s) as u32, |r| r.width)
+        .min((area.width as f64 * 0.95) as u32);
+    let height = saved
+        .map_or((790. * s) as u32, |r| r.height)
+        .min((area.height as f64 * 0.88) as u32);
+    let center = PhysicalPosition::new(
+        area.x + ((area.width - width) / 2) as i32,
+        area.y + ((area.height - height) / 3) as i32,
+    );
+    let pos = saved
+        .filter(|r| {
+            area.contains(r.x + 40, r.y + 16) && area.contains(r.x + width as i32 - 40, r.y + 16)
+        })
+        .map_or(center, Rect::position);
+    w.set_position(pos).map_err(err)?;
+    w.set_size(PhysicalSize::new(width.max(1), height.max(1)))
+        .map_err(err)?;
+    w.set_min_size(Some(LogicalSize::new(360., 320.)))
+        .map_err(err)
 }
 
-struct SensorState {
-    previous_cursor: Point,
-    previous_cursor_at: Instant,
-    seen_windows: Vec<String>,
-    last_new_window_at: Instant,
+fn set_window_mode(w: &WebviewWindow, desk: &mut Desktop, mode: Mode, next: bool) -> Result<()> {
+    let old = desk.mode;
+    let requested = display(w, desk, next)?;
+    // Never enlarge a window that is still intercepting clicks. In
+    // particular, a failed transition must leave Windows usable.
+    if mode != Mode::Room {
+        w.set_ignore_cursor_events(true).map_err(err)?;
+        if old == Mode::Room {
+            if w.is_minimized().map_err(err)? {
+                w.unminimize().map_err(err)?;
+            }
+            if w.is_maximized().map_err(err)? {
+                w.unmaximize().map_err(err)?;
+            }
+            let pos = w.outer_position().map_err(err)?;
+            let size = w.inner_size().map_err(err)?;
+            desk.room = Some(Rect {
+                x: pos.x,
+                y: pos.y,
+                width: size.width,
+                height: size.height,
+            });
+            w.set_min_size(None::<LogicalSize<f64>>).map_err(err)?;
+            w.set_decorations(false).map_err(err)?;
+            w.set_resizable(false).map_err(err)?;
+            w.set_shadow(false).map_err(err)?;
+            w.set_skip_taskbar(true).map_err(err)?;
+        }
+        w.set_focusable(mode == Mode::Interact).map_err(err)?;
+        fit(w, &requested)?;
+        w.set_always_on_top(true).map_err(err)?;
+    } else {
+        w.set_always_on_top(false).map_err(err)?;
+        w.set_focusable(true).map_err(err)?;
+        w.set_skip_taskbar(false).map_err(err)?;
+        w.set_decorations(true).map_err(err)?;
+        w.set_shadow(true).map_err(err)?;
+        w.set_resizable(true).map_err(err)?;
+        if old != Mode::Room || desk.monitor.is_none() {
+            place_room(w, &requested, desk.room)?;
+        }
+        if w.is_minimized().map_err(err)? {
+            w.unminimize().map_err(err)?;
+        }
+    }
+    w.show().map_err(err)?;
+    if mode != Mode::Overlay {
+        w.set_ignore_cursor_events(false).map_err(err)?;
+        w.set_focus().map_err(err)?;
+    }
+    desk.mode = mode;
+    desk.monitor = Some(requested);
+    desk.layout_check = Some(Instant::now());
+    desk.release_at = (mode == Mode::Interact).then(|| Instant::now() + Duration::from_secs(30));
+    Ok(())
 }
-struct DesktopState(Mutex<SensorState>);
 
-impl Default for DesktopState {
-    fn default() -> Self {
-        let now = Instant::now();
-        Self(Mutex::new(SensorState { previous_cursor: Point{x:0.0,y:0.0}, previous_cursor_at:now, seen_windows:Vec::new(), last_new_window_at:now-Duration::from_secs(3600) }))
+#[tauri::command]
+fn set_desktop_mode(app: AppHandle, mode: Mode, next: bool) -> Result<()> {
+    let w = main_window(&app)?;
+    let state = app.state::<State>();
+    let mut desk = state.lock().map_err(|_| "Desktop state unavailable")?;
+    if let Err(reason) = set_window_mode(&w, &mut desk, mode, next) {
+        // A tray action can still surface the window after a display change.
+        let _ = w.set_ignore_cursor_events(true);
+        let _ = w.set_always_on_top(false);
+        let _ = w.hide();
+        desk.mode = Mode::Overlay;
+        desk.release_at = None;
+        append_log_line(&format!("Display change: {reason}"));
+        return Err(reason);
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct Snapshot {
+    area: Rect,
+    scale: f64,
+    cursor: Option<(f64, f64)>,
+    ledge: Option<Rect>,
+    fullscreen: bool,
+}
+
+#[tauri::command]
+fn get_desktop_snapshot(app: AppHandle, ledges: bool, follow: bool) -> Result<Snapshot> {
+    let w = main_window(&app)?;
+    let state = app.state::<State>();
+    let mut desk = state.lock().map_err(|_| "Desktop state unavailable")?;
+    if desk.mode == Mode::Room {
+        return Err("Room mode uses its own geometry".into());
+    }
+    if desk
+        .layout_check
+        .is_none_or(|at| at.elapsed() >= Duration::from_millis(1500))
+    {
+        let selected = display(&w, &desk, false)?;
+        fit(&w, &selected)?;
+        desk.monitor = Some(selected);
+        desk.layout_check = Some(Instant::now());
+    }
+    let monitor = desk.monitor.as_ref().ok_or("No selected display")?;
+    let area = Rect::work(monitor);
+    let passive = desk.mode == Mode::Overlay;
+    let cursor = if follow && passive {
+        w.cursor_position()
+            .ok()
+            .filter(|p| area.contains(p.x as i32, p.y as i32))
+            .map(|p| (p.x, p.y))
+    } else {
+        None
+    };
+    // One foreground rectangle only. Suppress full-screen interruptions.
+    // Never request window text, process names, pixels or input state.
+    let foreground = if passive {
+        platform::foreground_rect()
+    } else {
+        None
+    };
+    let fullscreen = foreground.is_some_and(|f| Rect::screen(monitor).covered_by(f));
+    let ledge = foreground.filter(|r| {
+        ledges
+            && !fullscreen
+            && r.width >= 120
+            && r.height >= 80
+            && r.y >= area.y + (130. * monitor.scale_factor()) as i32
+            && r.y < area.y + area.height as i32
+            && r.x < area.x + area.width as i32
+            && r.x + r.width as i32 > area.x
+    });
+    Ok(Snapshot {
+        area,
+        scale: monitor.scale_factor(),
+        cursor,
+        ledge,
+        fullscreen,
+    })
+}
+
+#[cfg(target_os = "windows")]
+mod platform {
+    use super::Rect;
+    #[repr(C)]
+    #[derive(Default)]
+    struct WinRect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowRect(h: isize, r: *mut WinRect) -> i32;
+        fn IsIconic(h: isize) -> i32;
+    }
+    pub fn foreground_rect() -> Option<Rect> {
+        let mut rect = WinRect::default();
+        // SAFETY: GetWindowRect receives a valid writable RECT, used only
+        // when successful. The HWND is borrowed and never sent to the UI.
+        unsafe {
+            let h = GetForegroundWindow();
+            if h == 0 || IsIconic(h) != 0 || GetWindowRect(h, &mut rect) == 0 {
+                return None;
+            }
+        }
+        Some(Rect {
+            x: rect.left,
+            y: rect.top,
+            width: (rect.right - rect.left).max(0) as u32,
+            height: (rect.bottom - rect.top).max(0) as u32,
+        })
+    }
+}
+#[cfg(not(target_os = "windows"))]
+mod platform {
+    pub fn foreground_rect() -> Option<super::Rect> {
+        None
     }
 }
 
 #[tauri::command]
-fn get_desktop_snapshot(state: tauri::State<'_, DesktopState>) -> DesktopSnapshot {
-    let raw = platform::snapshot();
-    let mut sensor = state.0.lock().expect("PetOS sensor lock poisoned");
-    let now = Instant::now();
-    let dt = now.duration_since(sensor.previous_cursor_at).as_secs_f64().max(0.001);
-    let cursor_speed = (((raw.cursor.x-sensor.previous_cursor.x).powi(2)+(raw.cursor.y-sensor.previous_cursor.y).powi(2)).sqrt()/dt).min(20_000.0);
-    let ids: Vec<String> = raw.windows.iter().map(|w|w.id.clone()).collect();
-    if ids.iter().any(|id| !sensor.seen_windows.contains(id)) && !sensor.seen_windows.is_empty() { sensor.last_new_window_at=now; }
-    sensor.seen_windows=ids;sensor.previous_cursor=raw.cursor.clone();sensor.previous_cursor_at=now;
-    let since=now.duration_since(sensor.last_new_window_at).as_secs_f64();
-    let activity = if raw.locked { "idle" } else if raw.fullscreen { "fullscreen" } else if cursor_speed > 20.0 { "active" } else { "idle" };
-    DesktopSnapshot { monitors:raw.monitors,windows:raw.windows,cursor:raw.cursor,cursor_speed,cursor_buttons:raw.cursor_buttons,foreground_app:raw.foreground_app,user_activity:activity.into(),seconds_since_new_window:since,idle_seconds:raw.idle_seconds,locked:raw.locked }
-}
-
-#[tauri::command]
-fn set_interaction_mode(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    let window=app.get_webview_window("main").ok_or("main window missing")?;
-    window.set_ignore_cursor_events(!enabled).map_err(|e|e.to_string())?;
-    if enabled { let _=window.set_focus(); }
-    Ok(())
-}
-
-#[tauri::command]
-fn set_overlay_visible(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    let window=app.get_webview_window("main").ok_or("main window missing")?;
-    if enabled { window.show().map_err(|e|e.to_string())?; } else { window.hide().map_err(|e|e.to_string())?; }
-    Ok(())
-}
-
-#[tauri::command]
-fn show_settings(app: tauri::AppHandle) -> Result<(), String> {
-    let window=app.get_webview_window("main").ok_or("main window missing")?;
-    window.show().map_err(|e|e.to_string())?;
-    window.set_ignore_cursor_events(false).map_err(|e|e.to_string())?;
-    let _=window.set_focus();
-    window.emit("petos://show-settings", false).map_err(|e|e.to_string())?;
-    Ok(())
-}
-
-#[tauri::command]
-fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<()> {
     let launcher = app.autolaunch();
-    if enabled { launcher.enable().map_err(|e| e.to_string()) } else { launcher.disable().map_err(|e| e.to_string()) }
+    (if enabled {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    })
+    .map_err(|e| e.to_string())
 }
-
 #[tauri::command]
-fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
+fn get_autostart(app: AppHandle) -> Result<bool> {
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
 }
 
-fn fit_overlay(app:&tauri::AppHandle) {
-    if let Some(w)=app.get_webview_window("main") {
-        let b=platform::virtual_bounds();
-        let _=w.set_position(PhysicalPosition::new(b.0,b.1));
-        let _=w.set_size(PhysicalSize::new(b.2.max(1) as u32,b.3.max(1) as u32));
-        let _=w.set_always_on_top(true);
-        let _=w.set_ignore_cursor_events(true);
+fn action(app: &AppHandle, name: &str) {
+    if let Ok(w) = main_window(app) {
+        if name == "hide" || name == "overlay" {
+            // Independent escape hatch, even while the webview is busy.
+            let _ = w.set_ignore_cursor_events(true);
+            if name == "hide" {
+                let _ = w.hide();
+                let state = app.state::<State>();
+                if let Ok(mut desk) = state.lock() {
+                    desk.release_at = None;
+                    if desk.mode == Mode::Interact {
+                        desk.mode = Mode::Overlay;
+                    }
+                };
+            }
+        }
+        if name == "room" {
+            let _ = w.show();
+            let _ = w.unminimize();
+        }
+        let _ = w.emit("petos://action", name);
     }
 }
 
 pub fn run() {
-    std::panic::set_hook(Box::new(|info| {
-        append_log_line(&format!("PANIC: {info}"));
-    }));
+    std::panic::set_hook(Box::new(|info| append_log_line(&format!("PANIC: {info}"))));
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // A second launch should just surface the existing overlay.
-            let _=show_settings(app.clone());
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            action(app, "room")
         }))
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(tauri_plugin_sql::Builder::default().build())
-        .manage(DesktopState::default())
-        .invoke_handler(tauri::generate_handler![get_desktop_snapshot,set_interaction_mode,set_overlay_visible,show_settings,set_autostart,get_autostart,log_event])
+        .manage(State::default())
+        .invoke_handler(tauri::generate_handler![
+            get_desktop_snapshot,
+            set_desktop_mode,
+            set_autostart,
+            get_autostart,
+            log_event
+        ])
         .setup(|app| {
-            fit_overlay(app.handle());
-            let settings=MenuItem::with_id(app,"settings","Open PetOS",true,None::<&str>)?;
-            let interact=MenuItem::with_id(app,"interact","Interact with pets",true,None::<&str>)?;
-            let hide=MenuItem::with_id(app,"hide","Hide pets",true,None::<&str>)?;
-            let quit=MenuItem::with_id(app,"quit","Quit",true,None::<&str>)?;
-            let menu=Menu::with_items(app,&[&settings,&interact,&hide,&quit])?;
-            let mut tray=TrayIconBuilder::new().menu(&menu).show_menu_on_left_click(true).tooltip("PetOS — your desktop habitat");
-            if let Some(icon)=app.default_window_icon(){ tray=tray.icon(icon.clone()); }
-            tray.on_menu_event(|app,event| match event.id().as_ref(){
-                "settings"=>{let _=show_settings(app.clone());},
-                "interact"=>{if let Some(w)=app.get_webview_window("main"){
-                    let _=w.show();
-                    let _=w.set_ignore_cursor_events(false);
-                    let _=w.set_focus();
-                    let _=w.emit("petos://show-settings", true);
-                }},
-                "hide"=>{if let Some(w)=app.get_webview_window("main"){let _=w.hide();}},
-                "quit"=>app.exit(0), _=>{}
-            }).build(app)?;
+            let menu = Menu::new(app)?;
+            for (id, label) in [
+                ("room", "Open pet room"),
+                ("overlay", "Desktop pets · click through"),
+                ("interact", "Interact for 30 seconds"),
+                ("next", "Move pets to next display"),
+                ("mute", "Mute / unmute sounds"),
+                ("hide", "Hide pets"),
+                ("quit", "Quit PetOS"),
+            ] {
+                menu.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
+            }
+            let mut tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .show_menu_on_left_click(true)
+                .tooltip("PetOS · Open the room or manage desktop pets");
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.on_menu_event(|app, event| match event.id().as_ref() {
+                "quit" => app.exit(0),
+                id => action(app, id),
+            })
+            .build(app)?;
+            // The safety deadline also works if the webview is blocked.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let state = handle.state::<State>();
+                let release = if let Ok(mut desk) = state.lock() {
+                    let due = desk.release_at.is_some_and(|time| time <= Instant::now());
+                    if due {
+                        desk.release_at = None;
+                        desk.mode = Mode::Overlay;
+                    }
+                    due
+                } else {
+                    true
+                };
+                if release {
+                    let app = handle.clone();
+                    if handle
+                        .run_on_main_thread(move || {
+                            let state = app.state::<State>();
+                            if state.lock().is_ok_and(|desk| desk.mode == Mode::Overlay) {
+                                action(&app, "overlay");
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running PetOS");
-}
-
-#[cfg(target_os="windows")]
-mod platform {
-    use super::{DesktopWindow,MonitorInfo,Point,Rect};
-    use std::mem::size_of;
-    type BOOL=i32; type HWND=isize; type HMONITOR=isize; type LPARAM=isize; type DWORD=u32; type HANDLE=isize;
-    #[repr(C)] #[derive(Clone,Copy)] struct RECT{left:i32,top:i32,right:i32,bottom:i32}
-    #[repr(C)] #[derive(Clone,Copy)] struct POINT{x:i32,y:i32}
-    #[repr(C)] struct MONITORINFO{cb_size:u32,rc_monitor:RECT,rc_work:RECT,dw_flags:u32}
-    const MONITORINFOF_PRIMARY:u32=1; const GWL_EXSTYLE:i32=-20; const WS_EX_TOOLWINDOW:isize=0x00000080;
-    const GW_OWNER:u32=4; const PROCESS_QUERY_LIMITED_INFORMATION:u32=0x1000;
-    const SM_XVIRTUALSCREEN:i32=76;const SM_YVIRTUALSCREEN:i32=77;const SM_CXVIRTUALSCREEN:i32=78;const SM_CYVIRTUALSCREEN:i32=79;
-    const DESKTOP_SWITCHDESKTOP:u32=0x0002;
-    #[repr(C)] struct LASTINPUTINFO{cb_size:u32,dw_time:DWORD}
-    #[link(name="user32")] extern "system"{
-        fn EnumWindows(cb:unsafe extern "system" fn(HWND,LPARAM)->BOOL,l:LPARAM)->BOOL;
-        fn IsWindowVisible(h:HWND)->BOOL;fn IsIconic(h:HWND)->BOOL;fn GetWindowRect(h:HWND,r:*mut RECT)->BOOL;fn GetForegroundWindow()->HWND;
-        fn GetWindowTextLengthW(h:HWND)->i32;fn GetWindowTextW(h:HWND,s:*mut u16,n:i32)->i32;fn GetWindowLongPtrW(h:HWND,i:i32)->isize;fn GetWindow(h:HWND,c:u32)->HWND;
-        fn GetWindowThreadProcessId(h:HWND,p:*mut DWORD)->DWORD;fn GetCursorPos(p:*mut POINT)->BOOL;fn GetAsyncKeyState(k:i32)->i16;
-        fn EnumDisplayMonitors(dc:isize,clip:*const RECT,cb:unsafe extern "system" fn(HMONITOR,isize,*mut RECT,LPARAM)->BOOL,l:LPARAM)->BOOL;
-        fn GetMonitorInfoW(m:HMONITOR,info:*mut MONITORINFO)->BOOL;fn GetSystemMetrics(i:i32)->i32;
-        fn GetLastInputInfo(info:*mut LASTINPUTINFO)->BOOL;
-        fn GetTickCount()->DWORD;
-        fn OpenInputDesktop(flags:DWORD,inherit:BOOL,access:DWORD)->HANDLE;fn CloseDesktop(h:HANDLE)->BOOL;
-    }
-    #[link(name="kernel32")] extern "system"{fn OpenProcess(access:DWORD,inherit:BOOL,pid:DWORD)->HANDLE;fn QueryFullProcessImageNameW(h:HANDLE,flags:DWORD,buf:*mut u16,size:*mut DWORD)->BOOL;fn CloseHandle(h:HANDLE)->BOOL;}
-    pub struct Raw {pub monitors:Vec<MonitorInfo>,pub windows:Vec<DesktopWindow>,pub cursor:Point,pub cursor_buttons:u32,pub foreground_app:Option<String>,pub fullscreen:bool,pub idle_seconds:f64,pub locked:bool}
-    fn rect(r:RECT)->Rect{Rect{x:r.left as f64,y:r.top as f64,width:(r.right-r.left).max(0) as f64,height:(r.bottom-r.top).max(0) as f64}}
-    fn input_idle_seconds()->f64{unsafe{let mut info=LASTINPUTINFO{cb_size:size_of::<LASTINPUTINFO>() as u32,dw_time:0};if GetLastInputInfo(&mut info)==0{return 0.0}let idle=GetTickCount().wrapping_sub(info.dw_time);idle as f64/1000.0}}
-    fn workstation_locked()->bool{unsafe{let h=OpenInputDesktop(0,0,DESKTOP_SWITCHDESKTOP);if h==0{return true}CloseDesktop(h);false}}
-    unsafe fn title(h:HWND)->String{let n=GetWindowTextLengthW(h);if n<=0{return String::new()}let mut b=vec![0u16;n as usize+1];let got=GetWindowTextW(h,b.as_mut_ptr(),b.len() as i32);String::from_utf16_lossy(&b[..got.max(0) as usize])}
-    unsafe fn process_name(pid:DWORD)->String{if pid==0{return String::new()}let ph=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid);if ph==0{return String::new()}let mut b=vec![0u16;1024];let mut n=b.len() as u32;let ok=QueryFullProcessImageNameW(ph,0,b.as_mut_ptr(),&mut n);CloseHandle(ph);if ok==0{return String::new()}let full=String::from_utf16_lossy(&b[..n as usize]);full.rsplit(|c| c == '\\' || c == '/').next().unwrap_or(&full).to_string()}
-    unsafe extern "system" fn monitor_cb(m:HMONITOR,_:isize,_:*mut RECT,l:LPARAM)->BOOL{let out=&mut *(l as *mut Vec<MonitorInfo>);let mut i=MONITORINFO{cb_size:size_of::<MONITORINFO>() as u32,rc_monitor:RECT{left:0,top:0,right:0,bottom:0},rc_work:RECT{left:0,top:0,right:0,bottom:0},dw_flags:0};if GetMonitorInfoW(m,&mut i)!=0{out.push(MonitorInfo{id:format!("monitor:{m}"),rect:rect(i.rc_monitor),work_area:rect(i.rc_work),primary:(i.dw_flags&MONITORINFOF_PRIMARY)!=0,scale_factor:1.0});}1}
-    unsafe extern "system" fn window_cb(h:HWND, l:LPARAM)->BOOL {
-        if IsWindowVisible(h)==0 || GetWindow(h,GW_OWNER)!=0 ||
-            GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOOLWINDOW!=0 {return 1}
-        // The rooftop fills the screen while its controls are open. Only
-        // other applications should ever engage fullscreen quiet mode.
-        let mut pid=0;
-        GetWindowThreadProcessId(h,&mut pid);
-        if pid==std::process::id() {return 1}
-        let t=title(h);
-        if t.trim().is_empty(){return 1}
-        let mut r=RECT{left:0,top:0,right:0,bottom:0};
-        if GetWindowRect(h,&mut r)==0 {return 1}
-        let rr=rect(r);
-        if rr.width<80.0 || rr.height<50.0 {return 1}
-        let out=&mut *(l as *mut Vec<DesktopWindow>);
-        out.push(DesktopWindow{
-            id:format!("hwnd:{h}"),title:t,app:process_name(pid),
-            rect:rr,visible:true,foreground:false,minimized:IsIconic(h)!=0
-        });
-        1
-    }
-    pub fn snapshot()->Raw{unsafe{let mut monitors:Vec<MonitorInfo>=Vec::new();EnumDisplayMonitors(0,std::ptr::null(),monitor_cb,&mut monitors as *mut _ as LPARAM);let mut windows:Vec<DesktopWindow>=Vec::new();EnumWindows(window_cb,&mut windows as *mut _ as LPARAM);let fg=GetForegroundWindow();for w in &mut windows{w.foreground=w.id==format!("hwnd:{fg}");}let mut p=POINT{x:0,y:0};GetCursorPos(&mut p);let cursor=Point{x:p.x as f64,y:p.y as f64};let mut buttons=0;if GetAsyncKeyState(1)<0{buttons|=1}if GetAsyncKeyState(2)<0{buttons|=2}let fg_app=windows.iter().find(|w|w.foreground).map(|w|w.app.clone()).filter(|s|!s.is_empty());let fullscreen=windows.iter().find(|w|w.foreground).map(|w|monitors.iter().any(|m|w.rect.width>=m.rect.width*0.97&&w.rect.height>=m.rect.height*0.94)).unwrap_or(false);let locked=workstation_locked();Raw{monitors,windows,cursor,cursor_buttons:buttons,foreground_app:fg_app,fullscreen,idle_seconds:input_idle_seconds(),locked}}}
-    pub fn virtual_bounds()->(i32,i32,i32,i32){unsafe{(GetSystemMetrics(SM_XVIRTUALSCREEN),GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CXVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN))}}
-}
-
-#[cfg(not(target_os="windows"))]
-mod platform {
-    use super::{DesktopWindow,MonitorInfo,Point,Rect};
-    pub struct Raw {pub monitors:Vec<MonitorInfo>,pub windows:Vec<DesktopWindow>,pub cursor:Point,pub cursor_buttons:u32,pub foreground_app:Option<String>,pub fullscreen:bool,pub idle_seconds:f64,pub locked:bool}
-    pub fn snapshot()->Raw{Raw{monitors:vec![MonitorInfo{id:"primary".into(),rect:Rect{x:0.0,y:0.0,width:1280.0,height:800.0},work_area:Rect{x:0.0,y:0.0,width:1280.0,height:760.0},primary:true,scale_factor:1.0}],windows:vec![],cursor:Point{x:640.0,y:400.0},cursor_buttons:0,foreground_app:None,fullscreen:false,idle_seconds:0.0,locked:false}}
-    pub fn virtual_bounds()->(i32,i32,i32,i32){(0,0,1280,800)}
+        .expect("Could not start PetOS");
 }

@@ -61,7 +61,7 @@ export class InteractionManager {
     menu.style.top=Math.max(5,Math.min(y,innerHeight-menu.offsetHeight-53))+"px";
   }
 
-  private hideMenu(): void {
+  hideMenu(): void {
     if (this.menu) { this.menu.remove(); this.menu = null; }
   }
 

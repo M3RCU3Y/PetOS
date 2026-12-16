@@ -12,19 +12,21 @@ export const CAT_CLIPS={
   climb:{frames:8,fps:10},hang:{frames:6,fps:4},peek:{frames:6,fps:4},
   stretch:{frames:8,fps:4},startle:{frames:6,fps:8},scratch:{frames:8,fps:12},
   play:{frames:8,fps:8},wave:{frames:12,fps:10},
-  knead:{frames:12,fps:16},yawn:{frames:12,fps:10}
+  knead:{frames:12,fps:16},yawn:{frames:12,fps:10},
+  blink:{frames:12,fps:9},ear_flick:{frames:12,fps:10},loaf:{frames:8,fps:3},
+  hungry:{frames:12,fps:7},drink:{frames:8,fps:9},swat:{frames:12,fps:12}
 };
 export type CatClip=keyof typeof CAT_CLIPS;
 const {abs,cos,sin,PI,min,max}=Math;
 const TAU=2*PI;
-const aliases:Record<string,CatClip>={drink:"eat",investigate:"eat",perch:"sit",hide:"stalk",play_toy:"play",cuddle:"sleep",jump:"pounce"};
+const aliases:Record<string,CatClip>={investigate:"eat",perch:"sit",hide:"stalk",play_toy:"play",cuddle:"sleep",jump:"pounce"};
 export function resolvePixelClip(p:PetState,q?:IllustratedCatPose):CatClip{
   if(p.body.held)return "hang";
   if(p.behavior==="climb"||p.behavior==="hang"||p.behavior==="peek")return p.behavior;
   if(!p.body.grounded)return "pounce";
   if(p.behavior==="sleep")return "sleep";
   if(abs(p.body.velocity.x)>8)return p.behavior==="stalk"?"stalk":abs(p.body.velocity.x)>110?"run":"walk";
-  if(q?.loaf)return "sit";
+  if(q?.loaf)return "loaf";
   if(p.behavior==="walk"||p.behavior==="run"||p.behavior==="pounce")return "idle";
   return Object.hasOwn(CAT_CLIPS,p.behavior)?p.behavior as CatClip:aliases[p.behavior]??"idle";
 }
@@ -32,17 +34,22 @@ export function resolvePixelClip(p:PetState,q?:IllustratedCatPose):CatClip{
 export function poseFor(clip:CatClip,step:number,clock:number,moving:boolean):Pose{
   const wave=sin(clock),paw=(1-cos(clock))/2;
   const greeting=clip==="wave"?min(1,paw*2)*(.88+.12*cos(clock*2)):0;
-  const kneading=clip==="knead",yawning=clip==="yawn";
-  return {turn:0,step,walk:+moving,run:+(clip==="run"),sit:+(clip==="sit"||clip==="groom"||clip==="wave"||kneading||yawning),
-    curl:+(clip==="sleep"),low:+(clip==="stalk"),bow:clip==="stretch"?.83+paw*.17:0,
-    lift:clip==="scratch"?.48+.52*paw:clip==="play"?paw*.65:0,
-    reach:clip==="scratch"?.81:clip==="play"?paw:0,groom:clip==="groom"?.9+.1*wave:0,
+  const kneading=clip==="knead",yawning=clip==="yawn",loaf=clip==="loaf";
+  const hungry=clip==="hungry",lap=clip==="drink",bat=clip==="swat";
+  // A little anticipation, one quick swat, then a much slower recovery.
+  const extension=bat?max(0,sin(min(1,max(0,(step-.24)/.63))*PI))**.65:0;
+  const lick=hungry?max(0,sin((step-.42)*TAU*1.8))*(step>.42?1:0):lap?paw:0;
+  return {turn:0,step,walk:+moving,run:+(clip==="run"),sit:+(clip==="sit"||clip==="groom"||clip==="wave"||kneading||yawning||hungry||clip==="blink"||clip==="ear_flick"),
+    curl:loaf?.76:+(clip==="sleep"),low:bat?.48*(1-extension):+(clip==="stalk"),bow:clip==="stretch"?.83+paw*.17:0,
+    lift:clip==="scratch"?.48+.52*paw:clip==="play"?paw*.65:bat?extension*.69:0,
+    reach:clip==="scratch"?.81:clip==="play"?paw:extension,groom:clip==="groom"?.9+.1*wave:0,
     hang:+(clip==="hang"),air:+(clip==="pounce"),peek:+(clip==="peek"),climb:+(clip==="climb"),
-    wag:wave,tip:cos(clock),breath:moving?0:wave*.57,blink:clip==="sleep"?1:yawning?min(1,paw*2.1):0,
-    gaze:0,ears:+(clip==="startle"),flick:0,
-    dip:kneading?.21-.09*abs(wave):clip==="eat"?.86+paw*.14:clip==="groom"?.4+paw*.25:0,
+    wag:wave,tip:cos(clock),breath:moving?0:wave*.57,blink:clip==="sleep"?1:clip==="blink"?min(1,paw**3*1.48):yawning?min(1,paw*2.1):loaf?paw*.45:0,
+    gaze:hungry?wave*.89:0,ears:clip==="sleep"?.38:+(clip==="startle"),
+    flick:clip==="ear_flick"?max(0,sin(clock))**3:0,lick,
+    dip:lap?.83+paw*.14:hungry?.08+max(0,wave)*.12:kneading?.21-.09*abs(wave):clip==="eat"?.86+paw*.14:clip==="groom"?.4+paw*.25:0,
     arch:+(clip==="startle"),joy:clip==="groom"||kneading?1:greeting,carry:false,party:false,
-    wave:greeting,knead:kneading?wave:0,yawn:yawning?paw:0,tilt:kneading?wave*.6:greeting,flight:clip==="pounce"?-cos(clock):0,land:0,tailUp:+moving};
+    wave:greeting,knead:kneading?wave:0,yawn:yawning?paw:0,tilt:hungry?wave*.65:kneading?wave*.6:greeting,flight:clip==="pounce"?-cos(clock):0,land:0,tailUp:+(moving||bat)};
 }
 
 export function pixelCatFrame(a:PetAppearance,clip:CatClip,frame:number){
@@ -125,7 +132,7 @@ export function pixelHit(p:PetState,dx:number,dy:number,padding=3):boolean|undef
 }
 const tracks=new WeakMap<CanvasRenderingContext2D,Map<string,Track>>();
 const channels=["walk","run","sit","curl","low","bow","lift","reach","groom","hang","air","peek","climb",
-  "wag","flick","breath","blink","gaze","ears","tip","dip","arch","joy","tilt","wave","knead","yawn","tailUp"] as const;
+  "wag","flick","breath","blink","gaze","ears","tip","dip","arch","joy","tilt","wave","knead","yawn","tailUp","lick"] as const;
 
 export function advanceCat(track:Track|undefined,p:PetState,pose:IllustratedCatPose,t:number,scale:number,reduced:boolean):Track{
   const b=p.body, speed=abs(b.velocity.x), dt=track?min(80,max(0,t-track.time)):0;
@@ -133,7 +140,7 @@ export function advanceCat(track:Track|undefined,p:PetState,pose:IllustratedCatP
   const clip=moving&&speed<=8?"walk":resolvePixelClip(p,pose);
   const seed=Array.from(p.id).reduce((h,c)=>(Math.imul(h,31)+c.charCodeAt(0))>>>0,1)%3031;
   const clock=reduced?0:(track?.clock??seed/450)+dt/(pose.tailFast?345:470);
-  const action=clip==="groom"||clip==="eat"?clock*3:clip==="scratch"?clock*5:clip==="play"?clock*3.5:clock;
+  const action=clip==="drink"?clock*4.6:clip==="groom"||clip==="eat"?clock*3:clip==="scratch"?clock*5:clip==="play"?clock*3.5:clock;
   const distance=track?abs(b.position.x-track.x):0;
   const travelled=p.id.startsWith("preview:")?speed*dt/1000:min(distance,speed*.08+1);
   // Integrate displacement in coat pixels. The painter uses the same
@@ -143,7 +150,7 @@ export function advanceCat(track:Track|undefined,p:PetState,pose:IllustratedCatP
   const next=poseFor(clip,step,action,moving);
   next.wag=sin(clock)*min(1,pose.tailWagAmp/2.5);next.tip=cos(clock*1.3);next.breath=moving?0:.6*sin(clock*.93);
   next.flick=reduced?0:pose.earTwitch;
-  next.ears=pose.earBack;
+  next.ears=clip==="sleep"?max(.38,pose.earBack):pose.earBack;
   next.gaze=reduced||moving?0:pose.pupilX*b.facing;
   next.blink=clip==="sleep"?1:reduced?0:1-pose.eyeOpen;
   next.joy=clip==="groom"||pose.bow===.25?1:0;
@@ -151,6 +158,15 @@ export function advanceCat(track:Track|undefined,p:PetState,pose:IllustratedCatP
   if(!moving&&clip==="idle"){next.low=pose.crouch;next.bow=pose.bow;next.dip=pose.headDip+pose.headBob*.1;}
   if(!reduced&&(clip==="idle"||clip==="sit"))next.dip+=(pose.pupilY??0)*.09;
   if(clip==="scratch")next.lift=pose.pawReach;
+  // A hungry cat tests the air, glances down, then licks its lips. Leave
+  // long quiet holds between gestures and keep meals visually separate.
+  if((clip==="sit"||clip==="idle")&&!moving&&!reduced&&p.drives?.hunger>.55&&!pose.greeting&&pose.kneading===undefined){
+    const sniff=(clock/3.15)%7;
+    if(sniff<1){
+      const want=poseFor("hungry",sniff,sniff*TAU,false);
+      next.dip=want.dip;next.gaze=want.gaze;next.tilt=want.tilt;next.lick=want.lick;
+    }
+  }
   if(!reduced&&pose.bat&&b.grounded&&!b.held){
     next.lift=Math.max(next.lift,pose.bat*.66);
     next.reach=Math.max(next.reach,pose.bat);
@@ -187,7 +203,7 @@ export function advanceCat(track:Track|undefined,p:PetState,pose:IllustratedCatP
   const recovery=min(1,max(0,(t-landAt)/240));
   next.land=impact*(1-recovery)**2*(1+2*recovery);
   next.flight=reduced?0:min(1,max(-1,b.velocity.y/250));
-  if(reduced){next.reach=0;next.lift=0;next.breath=0;next.dip=clip==="eat"?1:0;next.bow=clip==="stretch"?1:0;}
+  if(reduced){next.lick=0;next.reach=0;next.lift=0;next.breath=0;next.dip=clip==="eat"||clip==="drink"?.94:0;next.bow=clip==="stretch"?1:0;}
   let facing=track?.facing??b.facing,turnAt=track?.turnAt??t;
   if(b.facing===facing)turnAt=t;
   // Centre the head and bring the tail behind the body before changing
@@ -201,7 +217,7 @@ export function advanceCat(track:Track|undefined,p:PetState,pose:IllustratedCatP
   next.turn=turn;
   if(track&&!reduced){
     for(const key of channels){
-      const ms=key==="blink"?22:key==="air"||key==="walk"||key==="lift"||key==="wave"||key==="knead"?48:
+      const ms=key==="blink"?22:key==="flick"||key==="lick"?36:key==="air"||key==="walk"||key==="lift"||key==="wave"||key==="knead"?48:
         key==="curl"||key==="sit"?120:key==="tailUp"?165:78;
       const d=next[key]-track.pose[key];
       if(abs(d)>.0001)next[key]-=d*Math.exp(-dt/ms);

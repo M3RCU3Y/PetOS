@@ -2,7 +2,7 @@ import type {MarkingPattern,PetAppearance,Species} from "../core/types.js";
 import {catPalette,fur,iris,stripe} from "./catDrawing.js";
 
 export type Coat = Pick<PetAppearance,"coat"|"accent"|"eye"> & {markings:MarkingPattern};
-export type Extras = Required<Pick<PetAppearance,"ears"|"charm">>;
+export type Extras = Required<Pick<PetAppearance,"ears"|"charm"|"build"|"tail">>;
 
 // Built-in kittens have hand-tuned palettes. Let colour pickers start from
 // their actual painted colours, even in older saves with legacy swatches.

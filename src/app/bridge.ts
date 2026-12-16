@@ -1,97 +1,155 @@
-import { rooftop, usableViewport } from "./layout.js";
-import type { DesktopWindow, MonitorInfo, UserActivity, Vec2 } from "../core/types.js";
+import {rooftop,usableViewport} from "./layout.js";
+import type {DesktopWindow,MonitorInfo,Rect,UserActivity,Vec2} from "../core/types.js";
 
+export {rooftop};
+export type DesktopMode="room"|"overlay"|"interact";
+export type TrayAction=DesktopMode|"next"|"hide"|"mute";
+export interface DesktopOptions {ledges:boolean; follow:boolean}
 export interface NativeDesktopSnapshot {
-  monitors: MonitorInfo[];
-  windows: DesktopWindow[];
-  cursor: Vec2;
-  cursor_speed: number;
-  cursor_buttons: number;
-  foreground_app: string | null;
-  user_activity: UserActivity;
-  seconds_since_new_window: number;
-  idle_seconds: number;
-  locked: boolean;
+  monitors:MonitorInfo[];
+  windows:DesktopWindow[];
+  cursor:Vec2;
+  cursor_speed:number;
+  cursor_buttons:number;
+  foreground_app:string|null;
+  user_activity:UserActivity;
+  seconds_since_new_window:number;
+  idle_seconds:number;
+  locked:boolean;
 }
-
-type TauriGlobal = {
-  core?: { invoke<T>(command:string,args?:Record<string,unknown>):Promise<T> };
-  event?: { listen<T>(event:string,cb:(e:{payload:T})=>void):Promise<()=>void> };
+interface NativeFrame {
+  area:Rect;
+  scale:number;
+  ledge:Rect|null;
+  cursor:[number,number]|null;
+  fullscreen:boolean;
+}
+type TauriGlobal={
+  core?:{invoke<T>(command:string,args?:Record<string,unknown>):Promise<T>};
+  event?:{listen<T>(event:string,cb:(e:{payload:T})=>void):Promise<()=>void>};
 };
-
-declare global { interface Window { __TAURI__?: TauriGlobal; } }
-
+declare global {interface Window {__TAURI__?:TauriGlobal;}}
 export interface DesktopBridge {
   native:boolean;
-  snapshot():Promise<NativeDesktopSnapshot>;
-  setInteractionMode(enabled:boolean):Promise<void>;
-  setOverlayVisible(enabled:boolean):Promise<void>;
-  openSettings():Promise<void>;
-  onSettingsRequested(cb:(transparent?:boolean)=>void):Promise<()=>void>;
+  snapshot(options:DesktopOptions):Promise<NativeDesktopSnapshot>;
+  setMode(mode:DesktopMode,next?:boolean):Promise<void>;
+  onAction(cb:(action:TrayAction)=>void):Promise<()=>void>;
   setAutostart(enabled:boolean):Promise<void>;
   getAutostart():Promise<boolean>;
   logEvent(level:string,message:string):Promise<void>;
 }
 
-export class TauriDesktopBridge implements DesktopBridge {
-  native=true;
-  private get api():TauriGlobal { if(!window.__TAURI__)throw new Error("Tauri API unavailable");return window.__TAURI__; }
-  async snapshot():Promise<NativeDesktopSnapshot>{
-    const snapshot=await this.api.core!.invoke<NativeDesktopSnapshot>("get_desktop_snapshot");
-    const scale=window.devicePixelRatio||1;
-    const rect=(r:MonitorInfo["rect"])=>({x:r.x/scale,y:r.y/scale,width:r.width/scale,height:r.height/scale});
-    snapshot.monitors=snapshot.monitors.map(m=>({...m,rect:rect(m.rect),workArea:rect(m.workArea)}));
-    snapshot.windows=snapshot.windows.map(w=>({...w,rect:rect(w.rect)}));
-    snapshot.cursor={x:snapshot.cursor.x/scale,y:snapshot.cursor.y/scale};
-    snapshot.cursor_speed/=scale;
-    return snapshot;}
-  async setInteractionMode(enabled:boolean):Promise<void>{await this.api.core!.invoke("set_interaction_mode",{enabled});}
-  async setOverlayVisible(enabled:boolean):Promise<void>{await this.api.core!.invoke("set_overlay_visible",{enabled});}
-  async openSettings():Promise<void>{await this.api.core!.invoke("show_settings");}
-  async onSettingsRequested(cb:(transparent?:boolean)=>void):Promise<()=>void>{if(!this.api.event?.listen)return()=>{};return this.api.event.listen<boolean>("petos://show-settings",event=>cb(event.payload));}
-  async setAutostart(enabled:boolean):Promise<void>{await this.api.core!.invoke("set_autostart",{enabled});}
-  async getAutostart():Promise<boolean>{try{return await this.api.core!.invoke<boolean>("get_autostart");}catch{return false;}}
-  async logEvent(level:string,message:string):Promise<void>{try{await this.api.core!.invoke("log_event",{level,message});}catch{/* logging is best-effort */}}
+// The room and one overlay each have their own local origin. Translate before
+// dividing by the WebView DPR. A left-hand or higher monitor can be negative.
+export function mapWorkArea(raw:NativeFrame,dpr:number):NativeDesktopSnapshot {
+  const {area,ledge,cursor,fullscreen}=raw;
+  const unit=Number.isFinite(dpr)&&dpr>0?dpr:raw.scale||1;
+  const width=area.width/unit,height=area.height/unit;
+  const rect={x:0,y:0,width,height};
+  const windows:DesktopWindow[]=[];
+  if(ledge&&!fullscreen){
+    const x=Math.max(0,(ledge.x-area.x)/unit);
+    const y=(ledge.y-area.y)/unit;
+    const right=Math.min(width,(ledge.x+ledge.width-area.x)/unit);
+    if(right-x>=120&&y>=118&&y<height-16){
+      windows.push({id:"ledge",title:"",app:"",visible:true,foreground:true,minimized:false,
+        rect:{x,y,width:right-x,height:ledge.height/unit}});
+    }
+  }
+  return {
+    monitors:[{id:"desktop",rect,workArea:{...rect,height:height-1/unit},primary:true,scaleFactor:raw.scale}],
+    windows,cursor:cursor?{x:(cursor[0]-area.x)/unit,y:(cursor[1]-area.y)/unit}:{x:width/2,y:0},
+    cursor_speed:0,cursor_buttons:0,foreground_app:null,user_activity:fullscreen?"fullscreen":"active",
+    seconds_since_new_window:999,idle_seconds:0,locked:false
+  };
 }
-
-export { rooftop };
 
 export function desktopSurfaces(): DesktopWindow[] {
   const panel=document.querySelector<HTMLElement>("#settings-panel.open");
-  if(!panel || panel.hidden)return [];
+  if(!panel||panel.hidden)return [];
   const {x,y,width,height}=panel.getBoundingClientRect();
-  if(y<86)return [];
+  if(y<132)return [];
   return [{id:"petos",title:"PetOS",app:"PetOS",rect:{x,y,width,height},visible:true,foreground:true,minimized:false}];
 }
 
 export class MockDesktopBridge implements DesktopBridge {
   native=false;
-  private cursor={x:900,y:700};
-  private prev={x:900,y:700,t:performance.now()};
+  private cursor={x:innerWidth/2,y:0};
+  private previous=performance.now();
   private speed=0;
-  private interaction=false;
-  private listeners=new Set<()=>void>();
   private lastInputAt=performance.now();
   constructor(){
     const markInput=()=>{this.lastInputAt=performance.now();};
-    window.addEventListener("pointermove",e=>{const now=performance.now(),dt=Math.max(1,now-this.prev.t);markInput();this.cursor={x:e.clientX,y:e.clientY};this.speed=Math.hypot(e.clientX-this.prev.x,e.clientY-this.prev.y)/(dt/1000);this.prev={x:e.clientX,y:e.clientY,t:now};});
+    window.addEventListener("pointermove",e=>{
+      const now=performance.now(),dt=Math.max(1,now-this.previous);
+      markInput();
+      this.speed=Math.hypot(e.clientX-this.cursor.x,e.clientY-this.cursor.y)*1000/dt;
+      this.cursor={x:e.clientX,y:e.clientY};
+      this.previous=now;
+    });
     window.addEventListener("keydown",markInput);
     window.addEventListener("pointerdown",markInput);
   }
-  async snapshot():Promise<NativeDesktopSnapshot>{
-    if(performance.now()-this.prev.t>160)this.speed=0;
-    const valid=usableViewport({width:window.innerWidth,height:window.innerHeight});
-    const w=valid?window.innerWidth:1280,h=valid?window.innerHeight:720;
-    const idleSeconds=(performance.now()-this.lastInputAt)/1000;
-    return{monitors:[{id:"browser",rect:{x:0,y:0,width:w,height:h},workArea:{x:0,y:0,width:w,height:rooftop(h)},primary:true,scaleFactor:devicePixelRatio}],windows:desktopSurfaces(),cursor:{...this.cursor},cursor_speed:this.speed,cursor_buttons:0,foreground_app:null,user_activity:"active",seconds_since_new_window:999,idle_seconds:idleSeconds,locked:false};
+  async snapshot(_options:DesktopOptions):Promise<NativeDesktopSnapshot>{
+    if(performance.now()-this.previous>160)this.speed=0;
+    const valid=usableViewport({width:innerWidth,height:innerHeight});
+    const w=valid?innerWidth:1280,h=valid?innerHeight:720;
+    return {monitors:[{id:"room",rect:{x:0,y:0,width:w,height:h},workArea:{x:0,y:0,width:w,height:rooftop(h)},primary:true,scaleFactor:devicePixelRatio}],
+      windows:desktopSurfaces(),cursor:{...this.cursor},cursor_speed:this.speed,cursor_buttons:0,foreground_app:null,
+      user_activity:"active",seconds_since_new_window:999,idle_seconds:(performance.now()-this.lastInputAt)/1000,locked:false};
   }
-  async setInteractionMode(enabled:boolean):Promise<void>{this.interaction=enabled;void this.interaction;}
-  async setOverlayVisible(_enabled:boolean):Promise<void>{}
-  async openSettings():Promise<void>{for(const fn of this.listeners)fn();}
-  async onSettingsRequested(cb:(transparent?:boolean)=>void):Promise<()=>void>{this.listeners.add(cb);return()=>this.listeners.delete(cb);}
-  async setAutostart(enabled:boolean):Promise<void>{try{localStorage.setItem("petos:mock-autostart",enabled?"1":"0");}catch{}}
-  async getAutostart():Promise<boolean>{try{return localStorage.getItem("petos:mock-autostart")==="1";}catch{return false;}}
-  async logEvent(_level:string,_message:string):Promise<void>{}
+  async setMode(_mode:DesktopMode,_next=false){}
+  async onAction(_cb:(action:TrayAction)=>void){return ()=>{};}
+  async setAutostart(_enabled:boolean){}
+  async getAutostart(){return false;}
+  async logEvent(_level:string,_message:string){}
 }
 
-export function createDesktopBridge():DesktopBridge{return window.__TAURI__?.core?.invoke?new TauriDesktopBridge():new MockDesktopBridge();}
+export class TauriDesktopBridge implements DesktopBridge {
+  native=true;
+  private room=new MockDesktopBridge();
+  private mode:DesktopMode="room";
+  private last:{point:Vec2;t:number}|null=null;
+  private ledgeSince=-Infinity;
+  private hasLedge=false;
+  private get api():TauriGlobal{
+    if(!window.__TAURI__?.core)throw new Error("Tauri API unavailable");
+    return window.__TAURI__;
+  }
+  async snapshot(options:DesktopOptions):Promise<NativeDesktopSnapshot>{
+    if(this.mode==="room")return this.room.snapshot(options);
+    const raw=await this.api.core!.invoke<NativeFrame>("get_desktop_snapshot",{...options});
+    const now=performance.now(),snap=mapWorkArea(raw,devicePixelRatio);
+    if(this.mode==="interact"){
+      const local=await this.room.snapshot(options);
+      snap.cursor=local.cursor;
+      snap.cursor_speed=local.cursor_speed;
+    }else if(raw.cursor){
+      if(this.last){
+        const dx=snap.cursor.x-this.last.point.x,dy=snap.cursor.y-this.last.point.y;
+        snap.cursor_speed=Math.min(20000,Math.hypot(dx,dy)*1000/Math.max(1,now-this.last.t));
+      }
+      this.last={point:snap.cursor,t:now};
+    }else this.last=null;
+    if(snap.windows.length&&!this.hasLedge)this.ledgeSince=now;
+    this.hasLedge=snap.windows.length>0;
+    if(this.hasLedge)snap.seconds_since_new_window=(now-this.ledgeSince)/1000;
+    return snap;
+  }
+  async setMode(mode:DesktopMode,next=false){
+    await this.api.core!.invoke("set_desktop_mode",{mode,next});
+    this.last=null;this.hasLedge=false;this.mode=mode;
+  }
+  async onAction(cb:(action:TrayAction)=>void){
+    if(!this.api.event?.listen)throw new Error("The PetOS tray bridge is unavailable");
+    return this.api.event.listen<TrayAction>("petos://action",event=>cb(event.payload));
+  }
+  async setAutostart(enabled:boolean){await this.api.core!.invoke("set_autostart",{enabled});}
+  async getAutostart(){return this.api.core!.invoke<boolean>("get_autostart");}
+  async logEvent(level:string,message:string){
+    try{await this.api.core!.invoke("log_event",{level,message});}catch{/* best effort */}
+  }
+}
+export function createDesktopBridge():DesktopBridge {
+  return window.__TAURI__?.core?.invoke?new TauriDesktopBridge():new MockDesktopBridge();
+}
