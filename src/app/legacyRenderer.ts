@@ -1,9 +1,11 @@
+import {asset} from "./assets.js";
+import {drawSky} from "./sky.js";
 import { SPECIES } from "../core/species.js";
 import { isAdoptionAnniversary } from "../core/pet.js";
 import type { WeatherKind } from "../core/weather.js";
 import type { Behavior, PetAppearance, PetState, Rect, SheetAnimation, Species, SpriteSheet, Vec2, WorldObject } from "../core/types.js";
 
-export interface RenderScene { pets:PetState[]; appearances:Map<string,PetAppearance>; objects:WorldObject[]; debug:boolean; decisions:Record<string,{behavior:string;reason:string;score:number}>; virtualBounds:Rect; cursor?:Vec2; weather?:WeatherKind; reducedMotion?:boolean; }
+export interface RenderScene { petScale?:number;pets:PetState[]; appearances:Map<string,PetAppearance>; objects:WorldObject[]; debug:boolean; decisions:Record<string,{behavior:string;reason:string;score:number}>; virtualBounds:Rect; cursor?:Vec2; weather?:WeatherKind; rooftopY?:number; reducedMotion?:boolean; }
 
 interface Pose {
   lying:boolean; sitting:boolean; vertical:boolean; hanging:boolean; peeking:boolean;
@@ -124,7 +126,7 @@ const sheetCache=new Map<string,HTMLImageElement>();
 export function preloadSheet(src:string):void{
   if(sheetCache.has(src))return;
   const img=new Image();
-  img.src=src;
+  img.src=src.startsWith("sheets/")?asset(src):src;
   sheetCache.set(src,img);
 }
 
@@ -460,17 +462,16 @@ function drawWeather(c:CanvasRenderingContext2D,weather:WeatherKind,t:number,red
     }
   }
   if(weather==="rainy"||weather==="stormy"){
-    const count=reducedMotion?30:WEATHER_PARTICLES;
-    c.strokeStyle="rgba(150,180,220,.34)";c.lineWidth=1.4;c.lineCap="round";
-    const speed=reducedMotion?120:520;
-    c.beginPath();
+    const count=reducedMotion?0:Math.min(155, Math.ceil(W*H/9200));
     for(let i=0;i<count;i++){
-      const px=hash01(`rx${i}`)*(W+160)-80+((t*(.02+hash01(`rd${i}`)*.03))%40);
-      const cycle=(t*.001*speed/16+hash01(`ro${i}`)*H)%H;
-      const py=cycle;
-      c.moveTo(px,py);c.lineTo(px-4,py+13);
+      const seed=Math.imul(i+1,0x9e3779b1)>>>0;
+      const depth=(seed%97)/97;
+      const px=Math.floor(seed/4294967296*W);
+      const py=Math.floor(((t*.001*(78+depth*115)+Math.sin(seed)*H+H)%(H+30))-15);
+      c.fillStyle="rgba(185,224,255,"+(.16+depth*.36)+")";
+      c.fillRect(px,py,2,2);
+      if(depth>.5){c.fillRect(px,py-6,2,2);c.fillRect(px,py-12,2,1);}
     }
-    c.stroke();
   }
   if(weather==="snowy"){
     const count=reducedMotion?24:70;
@@ -539,20 +540,31 @@ export class PixelRenderer {
     const ctx=canvas.getContext("2d");
     if(!ctx)throw new Error("Canvas unavailable");
     this.ctx=ctx;this.ctx.imageSmoothingEnabled=false;this.resize();
-    window.addEventListener("resize",()=>this.resize());
   }
   resize():void{
-    this.dpr=Math.max(1,devicePixelRatio||1);
-    const w=innerWidth,h=innerHeight;
-    this.canvas.width=Math.floor(w*this.dpr);this.canvas.height=Math.floor(h*this.dpr);
+    const dpr=Math.max(1,devicePixelRatio||1);
+    const w=innerWidth,h=innerHeight,width=Math.floor(w*dpr),height=Math.floor(h*dpr);
+    if(this.dpr===dpr&&this.canvas.width===width&&this.canvas.height===height&&
+        this.canvas.style.width===w+"px"&&this.canvas.style.height===h+"px")return;
+    this.dpr=dpr;
+    if(this.canvas.width!==width)this.canvas.width=width;
+    if(this.canvas.height!==height)this.canvas.height=height;
     this.canvas.style.width=`${w}px`;this.canvas.style.height=`${h}px`;
     this.ctx.setTransform(this.dpr,0,0,this.dpr,0,0);this.ctx.imageSmoothingEnabled=false;
   }
 
   render(scene:RenderScene):void{
+    // Resizing clears a canvas, even when setting the same dimensions.
+    // Keep the last complete frame while awaiting desktop geometry, then
+    // resize and paint in the same synchronous pass before presentation.
+    this.resize();
     const c=this.ctx;c.clearRect(0,0,innerWidth,innerHeight);
     const ox=-scene.virtualBounds.x,oy=-scene.virtualBounds.y;
-    if(scene.weather)drawWeather(c,scene.weather,performance.now(),scene.reducedMotion===true,scene.virtualBounds);
+    if(scene.weather&&!scene.reducedMotion){
+      if(scene.rooftopY!==undefined&&(scene.weather==="clear"||scene.weather==="rainy"||scene.weather==="snowy")){
+        drawSky(c,scene.weather,performance.now(),scene.virtualBounds.width,scene.rooftopY);
+      }else drawWeather(c,scene.weather,performance.now(),false,scene.virtualBounds);
+    }
     this.lastAppearances=new Map(scene.appearances);
     for(const object of scene.objects)this.drawObject(object,{x:object.position.x+ox,y:object.position.y+oy});
     const ordered=[...scene.pets].sort((a,b)=>a.body.position.y-b.body.position.y);

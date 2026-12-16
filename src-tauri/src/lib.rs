@@ -103,7 +103,7 @@ fn show_settings(app: tauri::AppHandle) -> Result<(), String> {
     window.show().map_err(|e|e.to_string())?;
     window.set_ignore_cursor_events(false).map_err(|e|e.to_string())?;
     let _=window.set_focus();
-    window.emit("petos://show-settings", ()).map_err(|e|e.to_string())?;
+    window.emit("petos://show-settings", false).map_err(|e|e.to_string())?;
     Ok(())
 }
 
@@ -135,11 +135,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // A second launch should just surface the existing overlay.
-            if let Some(w)=app.get_webview_window("main"){
-                let _=w.show();
-                let _=w.unminimize();
-                let _=w.set_focus();
-            }
+            let _=show_settings(app.clone());
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_sql::Builder::default().build())
@@ -152,10 +148,16 @@ pub fn run() {
             let hide=MenuItem::with_id(app,"hide","Hide pets",true,None::<&str>)?;
             let quit=MenuItem::with_id(app,"quit","Quit",true,None::<&str>)?;
             let menu=Menu::with_items(app,&[&settings,&interact,&hide,&quit])?;
-            let mut tray=TrayIconBuilder::new().menu(&menu).show_menu_on_left_click(false).tooltip("PetOS — your desktop habitat");
+            let mut tray=TrayIconBuilder::new().menu(&menu).show_menu_on_left_click(true).tooltip("PetOS — your desktop habitat");
             if let Some(icon)=app.default_window_icon(){ tray=tray.icon(icon.clone()); }
             tray.on_menu_event(|app,event| match event.id().as_ref(){
-                "settings"|"interact"=>{let _=show_settings(app.clone());},
+                "settings"=>{let _=show_settings(app.clone());},
+                "interact"=>{if let Some(w)=app.get_webview_window("main"){
+                    let _=w.show();
+                    let _=w.set_ignore_cursor_events(false);
+                    let _=w.set_focus();
+                    let _=w.emit("petos://show-settings", true);
+                }},
                 "hide"=>{if let Some(w)=app.get_webview_window("main"){let _=w.hide();}},
                 "quit"=>app.exit(0), _=>{}
             }).build(app)?;
@@ -195,9 +197,29 @@ mod platform {
     fn input_idle_seconds()->f64{unsafe{let mut info=LASTINPUTINFO{cb_size:size_of::<LASTINPUTINFO>() as u32,dw_time:0};if GetLastInputInfo(&mut info)==0{return 0.0}let idle=GetTickCount().wrapping_sub(info.dw_time);idle as f64/1000.0}}
     fn workstation_locked()->bool{unsafe{let h=OpenInputDesktop(0,0,DESKTOP_SWITCHDESKTOP);if h==0{return true}CloseDesktop(h);false}}
     unsafe fn title(h:HWND)->String{let n=GetWindowTextLengthW(h);if n<=0{return String::new()}let mut b=vec![0u16;n as usize+1];let got=GetWindowTextW(h,b.as_mut_ptr(),b.len() as i32);String::from_utf16_lossy(&b[..got.max(0) as usize])}
-    unsafe fn process_name(h:HWND)->String{let mut pid=0;GetWindowThreadProcessId(h,&mut pid);if pid==0{return String::new()}let ph=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid);if ph==0{return String::new()}let mut b=vec![0u16;1024];let mut n=b.len() as u32;let ok=QueryFullProcessImageNameW(ph,0,b.as_mut_ptr(),&mut n);CloseHandle(ph);if ok==0{return String::new()}let full=String::from_utf16_lossy(&b[..n as usize]);full.rsplit(|c| c == '\\' || c == '/').next().unwrap_or(&full).to_string()}
+    unsafe fn process_name(pid:DWORD)->String{if pid==0{return String::new()}let ph=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid);if ph==0{return String::new()}let mut b=vec![0u16;1024];let mut n=b.len() as u32;let ok=QueryFullProcessImageNameW(ph,0,b.as_mut_ptr(),&mut n);CloseHandle(ph);if ok==0{return String::new()}let full=String::from_utf16_lossy(&b[..n as usize]);full.rsplit(|c| c == '\\' || c == '/').next().unwrap_or(&full).to_string()}
     unsafe extern "system" fn monitor_cb(m:HMONITOR,_:isize,_:*mut RECT,l:LPARAM)->BOOL{let out=&mut *(l as *mut Vec<MonitorInfo>);let mut i=MONITORINFO{cb_size:size_of::<MONITORINFO>() as u32,rc_monitor:RECT{left:0,top:0,right:0,bottom:0},rc_work:RECT{left:0,top:0,right:0,bottom:0},dw_flags:0};if GetMonitorInfoW(m,&mut i)!=0{out.push(MonitorInfo{id:format!("monitor:{m}"),rect:rect(i.rc_monitor),work_area:rect(i.rc_work),primary:(i.dw_flags&MONITORINFOF_PRIMARY)!=0,scale_factor:1.0});}1}
-    unsafe extern "system" fn window_cb(h:HWND,l:LPARAM)->BOOL{if IsWindowVisible(h)==0{return 1}if GetWindow(h,GW_OWNER)!=0{return 1}if GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOOLWINDOW!=0{return 1}let t=title(h);if t.trim().is_empty(){return 1}let mut r=RECT{left:0,top:0,right:0,bottom:0};if GetWindowRect(h,&mut r)==0{return 1}let rr=rect(r);if rr.width<80.0||rr.height<50.0{return 1}let out=&mut *(l as *mut Vec<DesktopWindow>);out.push(DesktopWindow{id:format!("hwnd:{h}"),title:t,app:process_name(h),rect:rr,visible:true,foreground:false,minimized:IsIconic(h)!=0});1}
+    unsafe extern "system" fn window_cb(h:HWND, l:LPARAM)->BOOL {
+        if IsWindowVisible(h)==0 || GetWindow(h,GW_OWNER)!=0 ||
+            GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOOLWINDOW!=0 {return 1}
+        // The rooftop fills the screen while its controls are open. Only
+        // other applications should ever engage fullscreen quiet mode.
+        let mut pid=0;
+        GetWindowThreadProcessId(h,&mut pid);
+        if pid==std::process::id() {return 1}
+        let t=title(h);
+        if t.trim().is_empty(){return 1}
+        let mut r=RECT{left:0,top:0,right:0,bottom:0};
+        if GetWindowRect(h,&mut r)==0 {return 1}
+        let rr=rect(r);
+        if rr.width<80.0 || rr.height<50.0 {return 1}
+        let out=&mut *(l as *mut Vec<DesktopWindow>);
+        out.push(DesktopWindow{
+            id:format!("hwnd:{h}"),title:t,app:process_name(pid),
+            rect:rr,visible:true,foreground:false,minimized:IsIconic(h)!=0
+        });
+        1
+    }
     pub fn snapshot()->Raw{unsafe{let mut monitors:Vec<MonitorInfo>=Vec::new();EnumDisplayMonitors(0,std::ptr::null(),monitor_cb,&mut monitors as *mut _ as LPARAM);let mut windows:Vec<DesktopWindow>=Vec::new();EnumWindows(window_cb,&mut windows as *mut _ as LPARAM);let fg=GetForegroundWindow();for w in &mut windows{w.foreground=w.id==format!("hwnd:{fg}");}let mut p=POINT{x:0,y:0};GetCursorPos(&mut p);let cursor=Point{x:p.x as f64,y:p.y as f64};let mut buttons=0;if GetAsyncKeyState(1)<0{buttons|=1}if GetAsyncKeyState(2)<0{buttons|=2}let fg_app=windows.iter().find(|w|w.foreground).map(|w|w.app.clone()).filter(|s|!s.is_empty());let fullscreen=windows.iter().find(|w|w.foreground).map(|w|monitors.iter().any(|m|w.rect.width>=m.rect.width*0.97&&w.rect.height>=m.rect.height*0.94)).unwrap_or(false);let locked=workstation_locked();Raw{monitors,windows,cursor,cursor_buttons:buttons,foreground_app:fg_app,fullscreen,idle_seconds:input_idle_seconds(),locked}}}
     pub fn virtual_bounds()->(i32,i32,i32,i32){unsafe{(GetSystemMetrics(SM_XVIRTUALSCREEN),GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CXVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN))}}
 }

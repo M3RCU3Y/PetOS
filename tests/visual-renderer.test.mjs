@@ -17,7 +17,7 @@ test("illustrated cat renderers are part of the compiled app",()=>{
   assert.equal(typeof catArtTime,"function");
 });
 
-test("procedural cats use held sprite cadence while motion timing stays smooth",()=>{
+test("legacy cadence remains available; default cats use continuous rig time",()=>{
   const idle={id:"cadence-idle",behavior:"idle",body:{velocity:{x:0,y:0},grounded:true}};
   const walk={id:"cadence-walk",behavior:"walk",body:{velocity:{x:75,y:0},grounded:true}};
   const run={id:"cadence-run",behavior:"run",body:{velocity:{x:240,y:0},grounded:true}};
@@ -31,8 +31,8 @@ test("procedural cats use held sprite cadence while motion timing stays smooth",
   assert.match(cadence,/return 8/);
   assert.match(motion,/artT=t/);
   assert.match(motion,/drawPose\(c,p,a,pose,artT\)/);
-  assert.match(renderer,/catArtTime\(p,t,reducedMotion\)/);
-  assert.match(renderer,/drawIllustratedCat\(c,p,art,pose,t,reducedMotion,artT\)/);
+  assert.doesNotMatch(renderer,/catArtTime\(/);
+  assert.match(renderer,/drawPixelCat\(c,p,art,pose,t,reducedMotion\)/);
 });
 
 test("illustrated cats keep the cozy pixel-painted rendering contract",()=>{
@@ -47,25 +47,18 @@ test("illustrated cats keep the cozy pixel-painted rendering contract",()=>{
   assert.match(cozy,/drawCatFinish/);
   assert.match(finish,/moveTo\(x-4\.8/);
   assert.match(finish,/rgba\(deep,\.62\),\.65/);
-  assert.match(renderer,/ILLUSTRATED_CAT_SCALE=1\.23/);
+  assert.match(renderer,/ILLUSTRATED_CAT_SCALE=2/);
 });
 
-test("authored locomotion uses baseline-locked eight-frame loops without raster warping",()=>{
-  const cat=source("src","app","illustratedCat.ts"),sprites=source("src","app","cozyCatSprites.ts");
-  assert.match(cat,/pawX=x\+stride/);
-  assert.match(cat,/vy=p\.body\.velocity\.y/);
-  assert.match(cat,/foreReach=1-launch\*\.28\+descent\*\.08/);
-  assert.match(cat,/hindTuck=launch\*\.52/);
-  assert.match(sprites,/MOTION_FRAMES=8/);
-  assert.match(sprites,/IDLE_INTERVAL_MS=125/);
-  assert.match(sprites,/speed>110\?82:105/);
-  assert.match(sprites,/motionSheetUrls/);
-  assert.match(sprites,/hashPhase/);
-  assert.doesNotMatch(sprites,/applyMotion/);
-  assert.doesNotMatch(sprites,/c\.rotate\(/);
-  assert.match(sprites,/pose\.pouncing&&!p\.body\.grounded/);
-  assert.match(sprites,/col:3,row:3/);
-  assert.match(sprites,/reducedMotion/);
+test("desktop and portrait draw cats directly without any image or sprite dependency",()=>{
+  const renderer=source("src","app","renderer.ts"),cat=source("src","app","pixelCat.ts");
+  assert.doesNotMatch(renderer,/cozyCatSprites|referenceOrange|drawCozyCatSprite/);
+  assert.doesNotMatch(cat,/new Image|drawImage|motionSheetUrls/);
+  assert.match(cat,/c\.fillRect/);
+  assert.match(renderer,/paintPortrait/);
+  for(const path of ["cozy-orange-tabby","cozy-gray-tabby","cozy-colorpoint","reference-orange-cat","cat-sample"]){
+    for(const suffix of [".png","-motion.png"])assert.ok(!existsSync(join(root,"dist","sheets",path+suffix)));
+  }
 });
 
 test("pose changes use anticipation, one pounce landing and recovery",()=>{
@@ -79,7 +72,7 @@ test("pose changes use anticipation, one pounce landing and recovery",()=>{
   assert.match(motion,/lastGrounded/);
   assert.match(motion,/prefers-reduced-motion/);
   assert.match(motion,/reduceMotion\|\|systemReducedMotion/);
-  assert.match(renderer,/from "\.\/catMotion\.js"/);
+  assert.match(renderer,/from "\.\/pixelCat\.js"/);
 });
 
 test("feeding and scratching approach objects before animating contact",()=>{
@@ -112,20 +105,10 @@ test("transient cat feedback uses wall time and pixel effects",()=>{
   assert.match(renderer,/p\.behavior!=="seek_user"/);
 });
 
-test("cat lab ships the authored sprite families and held-art clock",()=>{
-  const lab=join(root,"dist","cat-lab.html");
-  assert.ok(existsSync(lab),"dist/cat-lab.html should be copied during npm run build");
-  const html=readFileSync(lab,"utf8");
-  assert.match(html,/drawIllustratedCat/);
-  assert.match(html,/Cozy Cat Lab/);
-  assert.match(html,/drawCozyCatSprite/);
-  assert.match(html,/cozyCatSprites\.js/);
-  assert.match(html,/catMotion\.js/);
-  assert.match(html,/catCadence\.js/);
-  assert.match(html,/catArtTime/);
-  assert.match(html,/SHIPPED SPRITES \+ MOTION \+ CADENCE/);
-  assert.match(html,/loaf/);
-  assert.match(html,/investigate/);
-  assert.match(html,/stretch/);
-  assert.match(html,/pounce/);
+test("pixel workshop uses the production sprite source and real brain",()=>{
+  const html=source("dist","cat-lab.html"),studio=source("src","app","catStudio.ts");
+  assert.match(html,/catStudio\.js/);
+  assert.match(studio,/pixelCatAtlas/);assert.match(studio,/PetOSSimulation/);
+  assert.doesNotMatch(studio,/three|GLTFExporter/);
+  for(const control of ["pause","step","flip","live","export","metadata"])assert.ok(html.includes(`id="${control}"`));
 });

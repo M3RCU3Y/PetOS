@@ -4,8 +4,8 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../dist", import.meta.url));
 const host = "127.0.0.1";
-const port = 4173;
-const types = { ".html":"text/html", ".js":"text/javascript", ".css":"text/css", ".json":"application/json", ".png":"image/png", ".jpg":"image/jpeg", ".jpeg":"image/jpeg", ".webp":"image/webp", ".svg":"image/svg+xml", ".ico":"image/x-icon" };
+const port = Number(process.env.PETOS_PORT ?? 4173);
+const types = { ".woff2":"font/woff2", ".html":"text/html", ".js":"text/javascript", ".css":"text/css", ".json":"application/json", ".png":"image/png", ".jpg":"image/jpeg", ".jpeg":"image/jpeg", ".webp":"image/webp", ".svg":"image/svg+xml", ".ico":"image/x-icon" };
 function isPetOSPreviewRunning(){
   return new Promise(resolve => {
     const request = http.get({host,port,path:"/",timeout:700}, response => {

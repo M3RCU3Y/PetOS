@@ -134,6 +134,14 @@ export class RoutineManager {
     let targetId: string | null = null;
     if (step.targetKind === "object" && step.targetFilter) {
       targetId = step.targetFilter(world);
+      const object=world.objects.find(o=>o.id===targetId);
+      const distance=object ? Math.hypot(state.body.position.x-object.position.x,state.body.position.y-object.position.y) : Infinity;
+      if(!object || (step.behavior==="walk"&&distance<38)){
+        this.currentStepIndex++;
+        this.stepStartedAt=nowMs;
+        return this.advanceStep(world,nowMs,state);
+      }
+      if(step.behavior==="sleep" && distance>48)return {behavior:"walk",targetId,note:"Finding the bed"};
     }
     return { behavior: step.behavior, targetId, note: step.note };
   }

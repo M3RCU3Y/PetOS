@@ -65,7 +65,8 @@ test("malformed sheets are warned about but do not reject the pack", () => {
 test("sprite-demo builtin packs ship valid sheets and their art exists on disk", () => {
   const root = join(import.meta.dirname, "..");
   const pixelPacks = BUILTIN_PACKS.filter(p => p.appearance.sheet);
-  assert.ok(pixelPacks.length >= 2, "cat-pixel and dog-pixel built-ins present");
+  assert.ok(pixelPacks.some(p=>p.id==="dog-pixel"));
+  assert.ok(BUILTIN_PACKS.filter(p=>p.species==="cat").every(p=>!p.appearance.sheet));
   for (const pack of pixelPacks) {
     assert.ok(existsSync(join(root, "web", pack.appearance.sheet.src)), `${pack.id} sheet file must exist: ${pack.appearance.sheet.src}`);
     const anims = { ...pack.appearance.sheet.animations, default: pack.appearance.sheet.default };
@@ -81,7 +82,7 @@ test("sprite-demo builtin packs ship valid sheets and their art exists on disk",
 
 test("shipped example pack JSON files validate", () => {
   const root = join(import.meta.dirname, "..");
-  for (const name of ["cat-pixel.json", "dog-pixel.json"]) {
+  for (const name of ["dog-pixel.json"]) {
     const raw = JSON.parse(readFileSync(join(root, "web", "packs", name), "utf8"));
     const result = validate(raw);
     assert.ok(result.pack, `${name} should validate`);

@@ -1,21 +1,24 @@
+import { browserArea, reflowDesktop, sameLayout, fitHabitat, usableViewport, type Viewport } from "./layout.js";
 import { Pet } from "../core/pet.js";
 import { PetOSSimulation, type DesktopFrame } from "../core/simulation.js";
 import { BrowserPersistence, DEFAULT_SETTINGS, APP_VERSION, isUpdateAvailable } from "../core/persistence.js";
-import type { PetAppearance, PetOSSettings, Rect, Species, Vec2, WorldObject } from "../core/types.js";
+import type { MonitorInfo, PetAppearance, PetOSSettings, PetState, Rect, Species, Vec2, WorldObject } from "../core/types.js";
+import { careSpot, placeObject, touchesObject, arrivalSpot, displayScale } from "../core/habitat.js";
 import type { PetPack } from "../core/packs.js";
-import { createDesktopBridge } from "./bridge.js";
+import { createDesktopBridge, rooftop, desktopSurfaces, type NativeDesktopSnapshot } from "./bridge.js";
 import { PixelRenderer } from "./renderer.js";
 import { SettingsUI } from "./ui.js";
+import { setupFocus } from "./focus.js";
+import { setupSky } from "./sky.js";
 import { SoundEngine } from "./sound.js";
-import { showOnboarding } from "./onboarding.js";
+import { setupDesktop, notify } from "./desktop.js";
 import { InteractionManager, type InteractionTarget } from "./interaction.js";
-import { FurnitureEditor, FURNITURE_TEMPLATES, type FurnitureTemplate } from "./furniture.js";
-import { ThoughtBubbles, generateThought } from "./thoughts.js";
-import { weatherFor } from "../core/weather.js";
+import { sample, objectShape, FurnitureEditor, FURNITURE_TEMPLATES } from "./furniture.js";
+import { ThoughtBubbles } from "./thoughts.js";
 import { createCortex } from "../core/cortex.js";
 import { applyPrivacy } from "../core/privacy.js";
 import { openPetosDb, loadStateFromDb, saveStateToDb, appendNewEvents, type SqlDatabase } from "./sqlbridge.js";
-import { PhotographyMode } from "./photography.js";
+import { setupPhotos } from "./photography.js";
 
 const canvas=document.querySelector<HTMLCanvasElement>("#pet-canvas")!;
 const renderer=new PixelRenderer(canvas);
@@ -23,56 +26,122 @@ const bridge=createDesktopBridge();
 const persistence=new BrowserPersistence();
 const sim=new PetOSSimulation();
 let settings:PetOSSettings={...DEFAULT_SETTINGS};
-let lastFrame=performance.now(),lastSave=0,lastNativePoll=0,lastNative:any=null,virtualBounds:Rect={x:0,y:0,width:innerWidth,height:innerHeight};
+let lastFrame=performance.now(),lastSave=0,lastNativePoll=0,lastNative:NativeDesktopSnapshot|null=null,virtualBounds:Rect={x:0,y:0,width:innerWidth,height:innerHeight};
 const sound=new SoundEngine();sound.setEnabled(settings.sound);sound.setVolume(settings.soundVolume);sound.setQuietHours(settings.quietHours);
 const prevBehaviors=new Map<string,string>();
 
 function interactionWorld(position:Vec2){return{nowMs:Date.now(),dtMs:16,userActivity:"active" as const,cursor:{position,speed:0,distanceToPet:0,buttons:0},surfaces:[],objects:sim.objects,nearbyPets:[],windows:lastNative?.windows??[],monitors:lastNative?.monitors??[],foregroundApp:lastNative?.foreground_app??null,secondsSinceNewWindow:999,currentSurface:null,interactionMode:true,idleSeconds:0,locked:false,batteryLevel:null,charging:true,focusBreak:false};}
 
-const interactions=new InteractionManager(canvas,(target)=>{
-  const pet=sim.pets.get(target.petId);if(!pet)return;
-  const world=interactionWorld(target.position);
-  if(target.kind==="pet"){
-    pet.receivePetting(world,.6);
-    if(pet.state.species==="cat")sound.play(pet.state.id,pet.state.species,"purr");
-  }else if(target.kind==="brush"){
-    pet.brush(world);
-    if(pet.state.species==="cat")sound.play(pet.state.id,pet.state.species,"purr");
-  }else if(target.kind==="wake")pet.wakeUp(world);
-  else if(target.kind==="feed"){pet.state.drives.hunger=Math.max(0,pet.state.drives.hunger-.3);pet.state.affect.valence=Math.min(1,pet.state.affect.valence+.15);}
-  else if(target.kind==="call"){
-    const worldPoint={x:target.position.x+virtualBounds.x,y:target.position.y+virtualBounds.y};
-    pet.respondToCall(world,worldPoint);
+function care(id:string,kind:InteractionTarget["kind"]){
+  const pet=sim.pets.get(id);if(!pet)return;
+  if(!settings.enabled){notify("Resume pets to interact");return;}
+  thoughts.clear();
+  const {name,body,species}=pet.state, world=interactionWorld(body.position);
+  const x=body.position.x,y=body.position.y,now=world.nowMs;
+  if(kind==="pet"||kind==="brush"){
+    if(kind==="brush"){pet.brush(world);pet.invite("groom",now,2700);}
+    else pet.receivePetting(world,.6);
+    if(species==="cat")sound.play(id,species,"purr");
+    notify(name+(kind==="pet"?" feels loved":" enjoyed a brush"));
+  }else if(kind==="nap"){
+    if(!pet.napping)pet.nap(now);
+    notify("Sweet dreams, "+name);
+  }else if(kind==="wake"){
+    if(!pet.napping){notify(name+" is awake");return;}
+    pet.wakeUp(world);
+  }else if(kind==="feed"||kind==="water"||kind==="play"){
+    const feeding=kind!=="play",contents=kind==="water"?"water":"food";
+    let item=sim.objects.find(o=>feeding?o.kind==="bowl"&&o.contents===contents:o.kind==="ball");
+    const area=lastNative?.monitors.find(({rect:m}:MonitorInfo)=>x>=m.x&&x<m.x+m.width&&y>=m.y&&y<m.y+m.height)?.workArea??virtualBounds;
+    const position=careSpot({x,y:body.grounded?y:area.y+area.height},feeding,area.x,area.x+area.width,sim.objects.filter(o=>o!==item));
+    if(!item){
+      item={id:crypto.randomUUID(),kind:feeding?"bowl":"ball",position,radius:feeding?18:11,...(feeding?{contents}:{})};
+      sim.addObject(item);
+    }else {sim.stopToy(item);item.position=position;}
+    pet.invite(kind==="water"?"drink":feeding?"eat":"play_toy",now,feeding?4800:8000,item.id);
+    pet.state.affect.valence=Math.min(1,pet.state.affect.valence+.16);
+    notify(kind==="water"?"Fresh water for "+name:feeding?"A snack for "+name:"You tossed the ball for "+name);
+  }else if(kind==="call"){
+    const answered=pet.respondToCall(world,{x:virtualBounds.x+virtualBounds.width*.5,y:floorY()});
+    notify(name+(answered?" is coming over":" wants a little space"));
   }
-});
+  persist();
+}
+const interactions=new InteractionManager(canvas,target=>care(target.petId,target.kind));
 const thoughts=new ThoughtBubbles();
-const photography=new PhotographyMode(renderer);
-const furniture=new FurnitureEditor(canvas);
+function snapObject(point:Vec2,shape:Pick<WorldObject,"kind"|"radius">){
+  const x=point.x+virtualBounds.x,y=point.y+virtualBounds.y;
+  const area=lastNative?.monitors.find(({rect:m}:MonitorInfo)=>x>=m.x&&x<m.x+m.width&&y>=m.y&&y<m.y+m.height)?.workArea;
+  const left=area?area.x-virtualBounds.x:0,top=area?area.y-virtualBounds.y:0;
+  const snap=placeObject({x:point.x-left,y:point.y-top},shape,area?.width??innerWidth,area?.height??rooftop(innerHeight));
+  return {x:left+snap.x,y:top+snap.y};
+}
+function objectAt(x:number,y:number){
+  const point={x:x+virtualBounds.x,y:y+virtualBounds.y};
+  return [...sim.objects].reverse().find(o=>touchesObject(o,point))??null;
+}
+const furniture=new FurnitureEditor(canvas,(p,template)=>snapObject(p,objectShape(template)));
 furniture.setPlaceHandler((template,x,y)=>{
   const objectKind=template.kind==="food"||template.kind==="water"?"bowl":template.kind;
   sim.addObject({id:crypto.randomUUID(),kind:objectKind as WorldObject["kind"],position:{x:x+virtualBounds.x,y:y+virtualBounds.y},radius:template.radius,...(template.comfort?{comfort:template.comfort}:{}),...(template.contents?{contents:template.contents}:{})});
-  persist();
+  notify(template.label+" placed");persist();
 });
 const palette=document.querySelector("#furniture-palette")!;
-palette.innerHTML=FURNITURE_TEMPLATES.map((t)=>`<button data-furniture="${t.kind}"><span class="furniture-emoji">${t.emoji}</span><span>${t.label}</span><span class="furniture-desc">${t.description}</span></button>`).join("");
-palette.querySelectorAll<HTMLButtonElement>("[data-furniture]").forEach(btn=>{btn.addEventListener("click",()=>{const template=FURNITURE_TEMPLATES.find(t=>t.kind===btn.dataset.furniture)!;if(furniture.active){furniture.deselect();btn.classList.remove("selected");}else{furniture.select(template);btn.classList.add("selected");}});});
-interactions.setPetFinder((x,y)=>{const point={x,y};for(const pet of [...sim.pets.values()].reverse()){if(renderer.hitTest(pet.state,point,virtualBounds))return pet.state;}return null;});
-interactions.setObjectFinder((x,y)=>{const point={x:x+virtualBounds.x,y:y+virtualBounds.y};for(const obj of [...sim.objects].reverse()){if(Math.hypot(obj.position.x-point.x,obj.position.y-point.y)<=obj.radius+8)return obj;}return null;});
+palette.innerHTML=FURNITURE_TEMPLATES.map((t)=>`<button data-furniture="${t.kind}"><span>${t.label}</span><span class="furniture-desc">${t.description}</span></button>`).join("");
+palette.querySelectorAll<HTMLButtonElement>("[data-furniture]").forEach((btn,i)=>{btn.prepend(sample(FURNITURE_TEMPLATES[i]!));btn.onclick=()=>{
+  const template=FURNITURE_TEMPLATES.find(t=>t.kind===btn.dataset.furniture)!;
+  desk.close(true);
+  furniture.select(template);
+  notify("Place "+template.label.toLowerCase()+" on the desktop · Esc to cancel");
+};});
+function petAt(point:Vec2){
+  return [...sim.pets.values()].sort((a,b)=>a.state.body.position.y-b.state.body.position.y)
+    .reverse().find(pet=>renderer.hitTest(pet.state,point,virtualBounds));
+}
+interactions.setPetFinder((x,y)=>petAt({x,y})?.state??null);
+interactions.setObjectFinder(objectAt);
 interactions.setRemoveObjectHandler(id=>{sim.removeObject(id);persist();});
-let running=true,dragging:string|null=null,dragOffset={x:0,y:0},lastSocialGraphUpdate=0,lastCortexReflect=0,lastRenderAt=0,lastPanelRefresh=0;
+let running=true,dragging:string|null=null,dragOffset={x:0,y:0},lastRenderAt=0;
 let dragStart={x:0,y:0,at:0},dragDistance=0,dragWasPickup=false,dragVelocity={x:0,y:0};
 let cortex=createCortex(settings.cortexProvider,{apiKey:settings.cortexApiKey,model:settings.cortexModel});
-let focusPhase:"idle"|"work"|"break"="idle",focusPhaseEndsAt=0,focusLastKey="";
+let focusPhase:"idle"|"work"|"break"="idle";
 let draggingObject:WorldObject|null=null;
 
-const loaded=persistence.load();
-if(loaded){settings={...DEFAULT_SETTINGS,...loaded.settings};for(const rec of loaded.pets){try{const pet=Pet.fromSave(rec.save);pet.restoreExtras(rec);sim.addPet(pet,rec.appearance);}catch{}}for(const obj of loaded.objects)sim.addObject(obj);}
+let sqlDb:SqlDatabase|null=null;
+let pendingWrite=Promise.resolve();
+let eventWatermarks:Record<string,number>={};
+let loaded=persistence.load();
+if(bridge.native){
+  sqlDb=await openPetosDb();
+  if(sqlDb&&!loaded&&localStorage.getItem("petos:reset")!=="1")loaded=await loadStateFromDb(sqlDb);
+  localStorage.removeItem("petos:reset");
+}
+let viewport:Viewport|undefined=loaded?.viewport;
+let areas:Rect[]=loaded?.areas??(bridge.native&&viewport&&usableViewport(viewport)?[browserArea(viewport)]:[]);
+let initialLayout=true;
+if(loaded){
+  settings={...DEFAULT_SETTINGS,...loaded.settings};
+  for(const rec of loaded.pets){
+    try{
+      const pet=Pet.fromSave(rec.save);
+      pet.state.body.held=false;
+      pet.restoreExtras(rec);
+      // Migrate the retired bundled demo while leaving imported artwork alone.
+      if(pet.state.species==="cat"&&rec.appearance.sheet?.src==="sheets/cat-sample.png"){
+        delete rec.appearance.sheet;
+        rec.appearance.art="orange";
+      }
+      sim.addPet(pet,rec.appearance);
+      eventWatermarks[pet.state.id]=Math.max(0,...rec.save.memories.map(m=>m.atMs));
+    }catch{console.warn("Could not restore a pet");}
+  }
+  for(const obj of loaded.objects)sim.addObject(obj);
+}
+if(!loaded)settings.reducedMotion=matchMedia("(prefers-reduced-motion: reduce)").matches;
+settings.interactionMode=!bridge.native;
 running=settings.enabled;
 sound.setEnabled(settings.sound);sound.setVolume(settings.soundVolume);sound.setQuietHours(settings.quietHours);
 cortex=createCortex(settings.cortexProvider,{apiKey:settings.cortexApiKey,model:settings.cortexModel});
-let sqlDb:SqlDatabase|null=null;
-let eventWatermarks:Record<string,number>={};
-if(bridge.native){void(async()=>{sqlDb=await openPetosDb();if(sqlDb){const dbState=await loadStateFromDb(sqlDb);if(dbState&&dbState.pets.length&&!loaded?.pets.length){settings={...DEFAULT_SETTINGS,...dbState.settings};for(const rec of dbState.pets){try{const pet=Pet.fromSave(rec.save);pet.restoreExtras(rec);sim.addPet(pet,rec.appearance);}catch{}}for(const obj of dbState.objects)sim.addObject(obj);}if(dbState)eventWatermarks=Object.fromEntries(dbState.pets.map((r:{save:{state:{id:string};memories:{atMs:number}[]}})=>[r.save.state.id,Math.max(0,...r.save.memories.map((m:{atMs:number})=>m.atMs))]));await sqlBridgeLog("info",`SQLite ready — ${sim.pets.size} pet(s) in memory`);}else await sqlBridgeLog("warn","SQLite unavailable; JSON store remains the only backend");})();}
 async function sqlBridgeLog(level:string,message:string):Promise<void>{try{await bridge.logEvent(level,message);}catch{}}
 
 function clampWorldX(x:number,pad=55):number{return Math.max(virtualBounds.x+pad,Math.min(virtualBounds.x+virtualBounds.width-pad,x));}
@@ -85,105 +154,323 @@ function addStarterHabitat(species:Species,spawn:Vec2):void{
   else if(species==="bird")add("perch",-88,-22,16);
 }
 
-if(sim.pets.size===0){
-  document.body.classList.add("interaction");void bridge.setInteractionMode(true);
-  void showOnboarding(document.body).then(result=>{
-    const spawn={x:virtualBounds.x+virtualBounds.width/2,y:virtualBounds.y+virtualBounds.height-60};
-    sim.addPet(new Pet({id:crypto.randomUUID(),name:result.name,species:result.species,nowMs:Date.now(),x:spawn.x,y:spawn.y,personality:result.personality}),{coat:result.coat,accent:result.accent,eye:result.eye,scale:1});
-    if(sim.objects.length===0)addStarterHabitat(result.species,spawn);
-    persist();document.body.classList.toggle("interaction",settings.interactionMode);void bridge.setInteractionMode(settings.interactionMode);void sqlBridgeLog("info",`Onboarding complete — ${result.name} the ${result.species} moved in`);
-  });
+function primaryArea(){return lastNative?.monitors.find(m=>m.primary)?.workArea;}
+function floorY(){
+  const primary=primaryArea();
+  return primary?primary.y+primary.height:rooftop(innerHeight);
 }
-
+await refreshNative(Infinity);
+lastNativePoll=-100;
+if(!loaded){
+  const defaults=[
+    {name:"Mochi",art:"orange",coat:"#d98742",accent:"#f2c287",playfulness:.86},
+    {name:"Sora",art:"colorpoint",coat:"#eadfc8",accent:"#705447",playfulness:.52},
+    {name:"Pepper",art:"gray",coat:"#89949f",accent:"#dce1e3",playfulness:.68}
+  ] as const;
+  const area=primaryArea()??virtualBounds;
+  defaults.forEach((d,i)=>{
+    const x=area.x+area.width*(.2+i*.30);
+    const pet=new Pet({name:d.name,id:crypto.randomUUID(),species:"cat",x,y:floorY(),nowMs:Date.now(),
+      personality:{playfulness:d.playfulness,curiosity:.88-i*.15,affection:.8}});
+    pet.state.body.facing=i===2?-1:1;
+    sim.addPet(pet,{coat:d.coat,accent:d.accent,art:d.art,eye:"#8eaa8c",scale:1});
+  });
+  if(sim.objects.length===0)addStarterHabitat("cat",{x:area.x+area.width*.5,y:floorY()});
+  if(area.width<640)sim.objects.splice(0);
+  else {
+    sim.objects[0]!.position.x=area.x+area.width*.91;
+    sim.objects[1]!.position={x:area.x+area.width*.35,y:floorY()};
+    sim.objects[2]!.position.x=area.x+area.width*.08;
+  }
+  persist();
+}
 const ui=new SettingsUI({
   onToggleInteraction(enabled){settings.interactionMode=enabled;void bridge.setInteractionMode(enabled);document.body.classList.toggle("interaction",enabled);persist();},
   onToggleDebug(enabled){settings.debug=enabled;persist();},
-  onToggleEnabled(enabled){settings.enabled=enabled;running=enabled;void bridge.setOverlayVisible(enabled);persist();},
-  onAddPet(pack,name){addPet(pack,name);},onRemovePet(id){sim.removePet(id);persist();},
+  onToggleEnabled(enabled){settings.enabled=enabled;running=enabled;if(!enabled){thoughts.clear();endLaser();}lastRenderAt=0;persist();},
+  onAddPet(pack,name){addPet(pack,name);},onSelectPet(id){desk.select(id);desk.open("pets");},
+  onRemovePet(id){sim.removePet(id);prevBehaviors.delete(id);showPetSize();persist();ui.refreshPets(sim);},
   onAddObject(kind){const pet=[...sim.pets.values()][0];const p=pet?.state.body.position??{x:virtualBounds.x+virtualBounds.width/2,y:virtualBounds.y+virtualBounds.height*.8};const objectKind=kind==="food"||kind==="water"?"bowl":kind;const radius=kind==="bed"?38:kind==="box"?34:kind==="tunnel"?30:kind==="scratcher"?25:kind==="plant"?20:kind==="perch"?16:kind==="ball"?11:18;sim.addObject({id:crypto.randomUUID(),kind:objectKind,position:{x:p.x+80,y:p.y-(kind==="ball"?10:0)},radius,...(kind==="bed"?{comfort:.95}:{}),...(kind==="tunnel"?{comfort:.55}:{}),...((kind==="food"||kind==="water")?{contents:kind}:{})});persist();},
   onPrivacyLevel(level){settings.privacyLevel=level;persist();},
   onToggleSound(enabled){settings.sound=enabled;sound.setEnabled(enabled);persist();},
   onSoundVolume(volume){settings.soundVolume=volume;sound.setVolume(volume);persist();},
-  onToggleQuietHours(enabled){settings.quietHours=enabled;sound.setQuietHours(enabled);persist();},
+  onToggleQuietHours(enabled){settings.quietHours=enabled;sound.setQuietHours(quietNow()||focusPhase==="work");persist();},
   onCortexConfig(provider,apiKey,model){settings.cortexProvider=provider;settings.cortexApiKey=apiKey;settings.cortexModel=model;cortex=createCortex(provider,{apiKey,model});persist();},
   onToggleAutostart(enabled){settings.autostart=enabled;void bridge.setAutostart(enabled);persist();},
-  onFocusConfig(enabled,workMinutes,breakMinutes){settings.focusMode=enabled;settings.focusWorkMinutes=workMinutes;settings.focusBreakMinutes=breakMinutes;if(!enabled)focusPhase="idle";persist();},
   onUpdateManifestUrl(url){settings.updateManifestUrl=url;persist();},
   async onCheckUpdates(){const url=settings.updateManifestUrl;if(!url)return{status:"error" as const,message:"Set a manifest URL first."};try{const res=await fetch(url,{signal:AbortSignal.timeout(8000)});if(!res.ok)throw new Error(`HTTP ${res.status}`);const manifest=await res.json(),result=isUpdateAvailable(APP_VERSION,manifest);void sqlBridgeLog("info",`Update check: latest=${result.latest||"?"} available=${result.available}`);return result.available?{status:"available" as const,message:`Update available: v${result.latest}. ${result.notes}`.trim()}:{status:"latest" as const,message:result.latest?`You are on the latest version (v${APP_VERSION}).`:"Manifest did not contain a valid semver version."};}catch(err){return{status:"error" as const,message:`Check failed: ${String(err).slice(0,120)}`};}},
-  onClose(){void bridge.setInteractionMode(settings.interactionMode);document.body.classList.toggle("interaction",settings.interactionMode);},
+  onClose(){},
   onImportPack(){},
-  onExportState(){const json=persistence.export(),blob=new Blob([json],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=`petos-backup-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},
-  onImportState(json){return persistence.import(json);},onReset(){persistence.clear();location.reload();},
-  onCreateCustomPet(config){const spawn={x:virtualBounds.x+120+Math.random()*Math.max(100,virtualBounds.width-240),y:virtualBounds.y+virtualBounds.height-60};const pet=new Pet({id:crypto.randomUUID(),name:config.name,species:config.species,nowMs:Date.now(),x:spawn.x,y:spawn.y,personality:config.personality});sim.addPet(pet,config.appearance);persist();}
+  onExportState(){persist();const json=persistence.export(),blob=new Blob([json],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=`petos-backup-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},
+  onImportState(json){
+    const ok=persistence.import(json);
+    if(ok)window.removeEventListener("pagehide",persist);
+    return ok;
+  },
+  onReset(){
+    window.removeEventListener("pagehide",persist);
+    if(bridge.native)localStorage.setItem("petos:reset","1");
+    persistence.clear();location.reload();
+  },
+  onCreateCustomPet({species,name,appearance,personality,existingId}){
+    if(existingId){
+      if(!sim.editPet(existingId,name,appearance,personality))return;
+      persist();desk.select(existingId);desk.open("pets");
+      notify("Changes saved for "+name);
+      return;
+    }
+    moveIn(species,name,appearance,personality);
+  }
 },settings,persistence);
 
-document.querySelector("#photo-btn")?.addEventListener("click",()=>{photography.download();photography.saveToGallery();ui.setGallery(PhotographyMode.loadGallery());});
-document.querySelector("#gallery-snap")?.addEventListener("click",()=>{photography.saveToGallery();ui.setGallery(PhotographyMode.loadGallery());});
-ui.setGallery(PhotographyMode.loadGallery());
-void bridge.setInteractionMode(settings.interactionMode);document.body.classList.toggle("interaction",settings.interactionMode);void bridge.onSettingsRequested(()=>ui.open());
+const updateViewfinder=setupPhotos(renderer,sim,settings);
+const backdrop=setupSky(settings,persist);
+function welcome(pet:Pet){
+  showPetSize();persist();desk.select(pet.state.id);desk.open("pets");notify(pet.state.name+" moved in");
+}
+const desk=setupDesktop(sim,settings,ui,care,()=>{
+  furniture.deselect();endLaser();
+});
+function endLaser(){
+  if(interactions.getLaser().active)toggleLaser();
+}
+const laserEnd=document.querySelector<HTMLButtonElement>("#laser-stop")!;
+function toggleLaser(){
+  if(!interactions.getLaser().active){
+    if(!running){notify("Resume pets to play");return;}
+    cancelDrag();desk.close(true);
+  }
+  interactions.toggleLaser();
+  laserEnd.hidden=!interactions.getLaser().active;
+}
+document.querySelector<HTMLButtonElement>("#laser-start")!.onclick=toggleLaser;
+laserEnd.onclick=toggleLaser;
+function petScale(){
+  return displayScale(virtualBounds.width,sim.pets.size,settings.petSize,devicePixelRatio);
+}
+const sizeButtons=document.querySelectorAll<HTMLButtonElement>("[data-pet-size]");
+function showPetSize(){
+  const size=settings.petSize??2;
+  sizeButtons.forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.petSize)===size)));
+  document.querySelector<HTMLElement>("#size-note")!.hidden=
+    displayScale(innerWidth,sim.pets.size,size,devicePixelRatio)>=displayScale(1920,1,size,devicePixelRatio);
+}
+for(const button of sizeButtons)button.onclick=()=>{
+  const size=Number(button.dataset.petSize);
+  if(size===1||size===2||size===3){
+    settings.petSize=size;
+    showPetSize();persist();
+  }
+};
+showPetSize();
+window.addEventListener("resize",showPetSize);
+const motion=document.querySelector<HTMLInputElement>("#motion-toggle")!;
+motion.checked=settings.reducedMotion;
+motion.onchange=()=>{settings.reducedMotion=motion.checked;persist();};
+const toggle=document.querySelector<HTMLInputElement>("#interaction-toggle")!;
+toggle.closest("label")!.hidden=true;
+document.querySelector("#autostart-toggle")!.closest("label")!.toggleAttribute("hidden",!bridge.native);
+const back=document.querySelector<HTMLButtonElement>("#return-overlay")!;
+back.hidden=!bridge.native;
+const done=document.querySelector<HTMLButtonElement>("#done")!;
+document.body.classList.toggle("native",bridge.native);
+function interact(active:boolean,transparent=false){
+  cancelDrag();
+  if(interactions.getLaser().active)toggleLaser();
+  done.hidden=!active||!transparent;
+  delete canvas.dataset.drawn;
+  furniture.deselect();
+  settings.interactionMode=active;
+  document.body.classList.toggle("interaction",active);
+  document.body.classList.toggle("overlay",!active||transparent);
+  void bridge.setInteractionMode(active);
+  if(active&&!transparent)desk.open("pets");else desk.close();
+}
+interact(!bridge.native);
+back.onclick=()=>interact(false);
+done.onclick=()=>interact(false);
+void bridge.onSettingsRequested(transparent=>interact(true,transparent));
 
-function addPet(pack:PetPack,name:string):void{const spawn={x:virtualBounds.x+120+Math.random()*Math.max(100,virtualBounds.width-240),y:virtualBounds.y+virtualBounds.height-60};const init={id:crypto.randomUUID(),name,species:pack.species,nowMs:Date.now(),x:spawn.x,y:spawn.y,...(pack.personality?{personality:pack.personality}:{})};const pet=new Pet(init);sim.addPet(pet,pack.appearance);persist();}
+function addPet(pack:PetPack,name:string){
+  moveIn(pack.species,name,pack.appearance,pack.personality);
+}
+function moveIn(species:Species,name:string,appearance:PetAppearance,personality:PetPack["personality"]){
+  const area=primaryArea()??virtualBounds;
+  const y=floorY();
+  const x=arrivalSpot(area.x,area.width,y,[...sim.pets.values()].map(p=>p.state.body.position),sim.objects,
+    displayScale(area.width,sim.pets.size+1,settings.petSize,devicePixelRatio));
+  const pet=new Pet({id:crypto.randomUUID(),name,species,nowMs:Date.now(),x,y,...(personality?{personality}:{})});
+  pet.state.body.facing=x>area.x+area.width/2?-1:1;
+  sim.addPet(pet,{...appearance});
+  welcome(pet);
+}
 function persist():void{
-  const state={version:1 as const,pets:sim.records(),objects:sim.objects,settings};persistence.save(state);lastSave=performance.now();
-  if(sqlDb){void(async()=>{try{await saveStateToDb(sqlDb!,state);eventWatermarks=await appendNewEvents(sqlDb!,state.pets,eventWatermarks);}catch(err){console.warn("PetOS SQLite write failed",err);await sqlBridgeLog("error",`SQLite write failed: ${String(err).slice(0,200)}`);}})();}
+  if(!running)delete canvas.dataset.drawn;
+  const state={version:1 as const,...(bridge.native?{areas}:viewport?{viewport}:{}),pets:sim.records(),objects:sim.objects,settings};persistence.save(state);lastSave=performance.now();
+  const db=sqlDb;
+  if(db){
+    const snapshot=structuredClone(state);
+    pendingWrite=pendingWrite.then(async()=>{
+      await saveStateToDb(db,snapshot);
+      eventWatermarks=await appendNewEvents(db,snapshot.pets,eventWatermarks);
+    }).catch(async err=>{
+      console.warn("PetOS SQLite write failed",err);
+      await sqlBridgeLog("error","SQLite write failed: "+String(err).slice(0,200));
+    });
+  }
 }
 
-async function refreshNative(now:number):Promise<void>{if(now-lastNativePoll<100)return;lastNativePoll=now;try{lastNative=await bridge.snapshot();virtualBounds=boundsFromMonitors(lastNative.monitors);}catch(err){console.warn("PetOS desktop snapshot failed",err);}}
-function boundsFromMonitors(monitors:any[]):Rect{if(!monitors?.length)return{x:0,y:0,width:innerWidth,height:innerHeight};const x=Math.min(...monitors.map(m=>m.rect.x)),y=Math.min(...monitors.map(m=>m.rect.y)),r=Math.max(...monitors.map(m=>m.rect.x+m.rect.width)),b=Math.max(...monitors.map(m=>m.rect.y+m.rect.height));return{x,y,width:r-x,height:b-y};}
+async function refreshNative(now:number):Promise<void>{
+  if(now-lastNativePoll<75)return;
+  lastNativePoll=now;
+  try{
+    const snapshot=await bridge.snapshot();
+    if(!snapshot.monitors.length)return;
+    lastNative=snapshot;
+    virtualBounds=boundsFromMonitors(snapshot.monitors);
+    const bodies=()=>[...sim.pets.values()].map(p=>p.state.body);
+    if(!bridge.native){
+      if(initialLayout||viewport?.width!==virtualBounds.width||viewport.height!==virtualBounds.height){
+        if(initialLayout&&areas.length){
+          reflowDesktop(bodies(),sim.objects,areas,[browserArea(virtualBounds)],petScale());
+        }else{
+          fitHabitat(bodies(),sim.objects,viewport,virtualBounds,petScale());
+        }
+        sim.resetSurfaceHistory();
+        viewport={width:virtualBounds.width,height:virtualBounds.height};
+        initialLayout=false;
+      }
+      return;
+    }
+    if(settings.interactionMode&&!document.body.classList.contains("overlay")){
+      // Only PetOS windows are visible while its wallpaper covers the desktop.
+      snapshot.windows=desktopSurfaces().map(w=>({...w,rect:{...w.rect,x:w.rect.x+virtualBounds.x,y:w.rect.y+virtualBounds.y}}));
+      const inset=Math.max(0,virtualBounds.height+virtualBounds.y-floorY());
+      const bar=document.getElementById("taskbar")!.offsetHeight;
+      document.body.style.setProperty("--native-inset",inset+"px");
+      for(const monitor of snapshot.monitors)monitor.workArea.height-=bar;
+    }
+    const next=snapshot.monitors.slice().sort((a,b)=>Number(b.primary)-Number(a.primary)||
+      a.rect.x-b.rect.x||a.rect.y-b.rect.y).map(m=>m.workArea);
+    if(!sameLayout(areas,next)){
+      reflowDesktop(bodies(),sim.objects,areas,next,petScale());
+      sim.resetSurfaceHistory();
+      areas=next;
+    }
+  }catch(err){console.warn("PetOS desktop snapshot failed",err);}
+}
+function boundsFromMonitors(monitors:MonitorInfo[]):Rect{if(!monitors?.length)return{x:0,y:0,width:innerWidth,height:innerHeight};const x=Math.min(...monitors.map(m=>m.rect.x)),y=Math.min(...monitors.map(m=>m.rect.y)),r=Math.max(...monitors.map(m=>m.rect.x+m.rect.width)),b=Math.max(...monitors.map(m=>m.rect.y+m.rect.height));return{x,y,width:r-x,height:b-y};}
 
 let batteryLevel:number|null=null,batteryCharging=true;
 interface BatteryManagerLike{level:number;charging:boolean;addEventListener(type:string,cb:()=>void):void;}
 if("getBattery" in navigator){void(navigator as unknown as{getBattery():Promise<BatteryManagerLike>}).getBattery().then(battery=>{const sync=()=>{batteryLevel=battery.level;batteryCharging=battery.charging;};sync();battery.addEventListener("levelchange",sync);battery.addEventListener("chargingchange",sync);}).catch(()=>{});}
 function mediaPlaying():boolean{try{return navigator.mediaSession?.playbackState==="playing";}catch{return false;}}
 
-const CORTEX_PHRASES:Record<string,string[]>={seek_attention:["I could use a little attention…","Where did everyone go?"],settle:["Time to just be cozy.","Everything is calm right now."],explore:["Something over there looks interesting.","Let me check that out."],play:["Play with me!","I've got so much energy!"]};
-async function reflectCortex():Promise<void>{
-  const privateContext=applyPrivacy(settings.privacyLevel,{userActivity:lastNative?.user_activity??"active",foregroundApp:lastNative?.foreground_app??null,windows:lastNative?.windows??[]});
-  for(const pet of sim.pets.values()){try{const world={nowMs:Date.now(),dtMs:16,userActivity:privateContext.userActivity,cursor:{position:lastNative?.cursor??{x:0,y:0},speed:0,distanceToPet:200,buttons:0},surfaces:[],objects:sim.objects,nearbyPets:[],windows:privateContext.windows,monitors:lastNative?.monitors??[],foregroundApp:privateContext.foregroundApp,secondsSinceNewWindow:999,currentSurface:null,interactionMode:false,idleSeconds:lastNative?.idle_seconds??0,locked:lastNative?.locked??false,batteryLevel,charging:batteryCharging,focusBreak:focusPhase==="break"};const intention=await cortex.reflect(pet.state,world);if(intention.kind==="none"||intention.confidence<.55)continue;const phrases=[intention.note,...CORTEX_PHRASES[intention.kind]??[]];thoughts.show(pet.state,phrases[0]!,pet.state.body.position.x+virtualBounds.x,pet.state.body.position.y+virtualBounds.y);}catch{}}
+function reflectCortex(pet:PetState){
+  if(!lastNative)return Promise.resolve({kind:"none" as const,confidence:0,note:""});
+  const context=applyPrivacy(settings.privacyLevel,{userActivity:lastNative.user_activity,foregroundApp:lastNative.foreground_app,windows:lastNative.windows});
+  return cortex.reflect(pet,{
+    ...interactionWorld(lastNative.cursor),...context,interactionMode:false,
+    idleSeconds:lastNative.idle_seconds??0,locked:lastNative.locked??false,batteryLevel,charging:batteryCharging,
+    focusBreak:focusPhase==="break",focusWork:focusPhase==="work"
+  });
 }
+document.addEventListener("visibilitychange",()=>{if(document.hidden)thoughts.clear();});
 
-function updateFocusTimer(now:number):void{
-  if(!settings.focusMode){focusPhase="idle";ui.setFocusStatus("idle",0);return;}
-  if(focusPhase==="idle"){focusPhase="work";focusPhaseEndsAt=now+settings.focusWorkMinutes*60_000;}
-  else if(now>=focusPhaseEndsAt){focusPhase=focusPhase==="work"?"break":"work";focusPhaseEndsAt=now+(focusPhase==="work"?settings.focusWorkMinutes:settings.focusBreakMinutes)*60_000;if(focusPhase==="break"){sound.playSpeciesVocal([...sim.pets.keys()][0]??"",[...sim.pets.values()][0]?.state.species??"cat");for(const pet of sim.pets.values()){pet.state.affect.valence=Math.min(1,pet.state.affect.valence+.08);pet.state.drives.social=Math.min(1,pet.state.drives.social+.2);}}}
-  const key=`${focusPhase}:${Math.ceil((focusPhaseEndsAt-now)/1000/30)}`;if(key!==focusLastKey){focusLastKey=key;ui.setFocusStatus(focusPhase,Math.max(0,Math.round((focusPhaseEndsAt-now)/1000)));}
+const updateFocusTimer=setupFocus(settings,sim,persist);
+function quietNow(){
+  const hour=new Date().getHours();
+  return settings.quietHours&&(hour<8||hour>=22);
 }
 
 async function frame(now:number):Promise<void>{
-  const dt=Math.min(100,now-lastFrame);lastFrame=now;const minFrameMs=settings.maxFps===30?33:0;if(now-lastRenderAt<minFrameMs){requestAnimationFrame(frame);return;}lastRenderAt=now;
-  if(running&&settings.enabled&&!document.hidden){if(!sim.shouldTick(dt)){requestAnimationFrame(frame);return;}lastFrame=now;await refreshNative(now);if(lastNative){
+  const dt=Math.min(100,now-lastFrame);const sleeping=sim.pets.size>0&&[...sim.pets.values()].every(p=>p.state.behavior==="sleep"&&!p.state.body.held);
+  const minFrameMs=sleeping?95:settings.maxFps===30?32:15;if(now-lastRenderAt<minFrameMs){requestAnimationFrame(frame);return;}lastRenderAt=now;lastFrame=now;
+  const nextPhase=updateFocusTimer(Date.now());
+  const breakStarted=focusPhase==="work"&&nextPhase==="break";
+  focusPhase=nextPhase;
+  const validSize=bridge.native||usableViewport({width:innerWidth,height:innerHeight});
+  const resized=!bridge.native && (viewport?.width!==innerWidth||viewport.height!==innerHeight);
+  if(!document.hidden && validSize && (running||!canvas.dataset.drawn||resized)){
+    if(!canvas.dataset.drawn||resized)lastNativePoll=-Infinity;
+    canvas.dataset.drawn="1";await refreshNative(now);if(lastNative){
     const activity:DesktopFrame["userActivity"]=lastNative.locked?"idle":mediaPlaying()&&lastNative.user_activity==="active"?"media":lastNative.user_activity;
     const laser=interactions.getLaser(),cursorPosition=laser.active&&laser.position?{x:laser.position.x+virtualBounds.x,y:laser.position.y+virtualBounds.y}:lastNative.cursor;
     const privacy=applyPrivacy(settings.privacyLevel,{userActivity:activity,foregroundApp:lastNative.foreground_app,windows:lastNative.windows});
-    const input:DesktopFrame={nowMs:Date.now(),dtMs:dt,monitors:lastNative.monitors,windows:privacy.windows,cursorPosition,cursorSpeed:laser.active?900:lastNative.cursor_speed,cursorButtons:lastNative.cursor_buttons,userActivity:privacy.userActivity,foregroundApp:privacy.foregroundApp,secondsSinceNewWindow:lastNative.seconds_since_new_window,interactionMode:settings.interactionMode,idleSeconds:lastNative.idle_seconds??0,locked:lastNative.locked??false,batteryLevel,charging:batteryCharging,focusBreak:focusPhase==="break"};
-    const state=sim.tick(input);
+    const input:DesktopFrame={petScale:petScale(),nowMs:Date.now(),dtMs:dt,monitors:lastNative.monitors,windows:privacy.windows,cursorPosition,cursorSpeed:laser.active?900:lastNative.cursor_speed,cursorButtons:lastNative.cursor_buttons,userActivity:privacy.userActivity,foregroundApp:privacy.foregroundApp,secondsSinceNewWindow:lastNative.seconds_since_new_window,interactionMode:settings.interactionMode,idleSeconds:lastNative.idle_seconds??0,locked:lastNative.locked??false,batteryLevel,charging:batteryCharging,focusBreak:focusPhase==="break",focusWork:focusPhase==="work"};
+    if(draggingObject)input.heldObjectId=draggingObject.id;
+    const state=running?sim.tick(input):{pets:[...sim.pets.values()].map(p=>p.state),objects:sim.objects,decisions:{}};
+    const focusGuard=focusPhase==="work"||activity==="fullscreen"||activity==="gaming"||activity==="presentation";
+    sound.setQuietHours(quietNow()||focusGuard);
+    if(breakStarted){
+      const first=state.pets[0];
+      if(first)sound.playSpeciesVocal(first.id,first.species);
+      for(const pet of state.pets){
+        pet.affect.valence=Math.min(1,pet.affect.valence+.08);
+        pet.drives.social=Math.min(1,pet.drives.social+.2);
+      }
+    }
     for(const pet of sim.pets.values()){const prev=prevBehaviors.get(pet.state.id);if(prev&&prev!==pet.state.behavior)sound.playBehaviorSound(pet.state.id,pet.state.species,pet.state.behavior);prevBehaviors.set(pet.state.id,pet.state.behavior);}
-    const focusGuard=activity==="fullscreen"||activity==="gaming"||activity==="presentation";sound.setQuietHours(settings.quietHours||focusGuard);
-    if(Math.random()<.008){for(const pet of sim.pets.values()){const text=generateThought(pet.state);if(text)thoughts.show(pet.state,text,pet.state.body.position.x+virtualBounds.x,pet.state.body.position.y+virtualBounds.y);}}
-    thoughts.update(state.pets,virtualBounds.x,virtualBounds.y);
-    if(now-lastSocialGraphUpdate>2500){lastSocialGraphUpdate=now;const relData:Record<string,Record<string,number>>={};for(const pet of sim.pets.values())relData[pet.state.id]=pet.memory.relationshipsSnapshot();ui.setRelationships(relData);}
-    if(now-lastCortexReflect>30_000&&!lastNative?.locked){lastCortexReflect=now;void reflectCortex();}
-    updateFocusTimer(now);const todayWeather=weatherFor(new Date());renderer.render({pets:state.pets,appearances:sim.appearances,objects:state.objects,debug:settings.debug,decisions:state.decisions,virtualBounds,cursor:lastNative?.cursor,weather:focusPhase==="break"?"clear":todayWeather,reducedMotion:settings.reducedMotion});
-    if(now-lastPanelRefresh>1000){lastPanelRefresh=now;ui.setPets(state.pets.map(p=>({id:p.id,name:p.name,species:p.species,behavior:p.behavior})));ui.setDiary([...sim.pets.values()].flatMap(p=>p.diary.recent.map(e=>({...e}))));ui.setLifeLog([...sim.pets.values()].flatMap(p=>p.memory.recent(undefined,5).map(m=>({pet:p.state.name,atMs:m.atMs,note:m.note,kind:m.kind}))).sort((a,b)=>a.atMs-b.atMs));}
+    if(!running||focusGuard||lastNative.locked||lastNative.idle_seconds>120)thoughts.clear();
+    else{
+      void thoughts.consider(state.pets,now,settings.cortexProvider==="off"?undefined:reflectCortex);
+      thoughts.update(state.pets,virtualBounds.x,virtualBounds.y,now,petScale());
+    }
+    const overlay=document.body.classList.contains("overlay");
+    const rooftopY=floorY()-virtualBounds.y;
+    if(!overlay)backdrop(now,virtualBounds.width,virtualBounds.height,rooftopY,focusGuard);
+    const sky=overlay||focusGuard?{}:{weather:settings.weather??"rainy",rooftopY};
+    renderer.render({petScale:petScale(),pets:state.pets,appearances:sim.appearances,objects:state.objects,debug:settings.debug,
+      decisions:state.decisions,virtualBounds,cursor:lastNative?.cursor,...sky,reducedMotion:settings.reducedMotion});
   }}
-  if(now-lastSave>10_000)persist();requestAnimationFrame(frame);
+  updateViewfinder(now,virtualBounds);
+  if(now-lastSave>10_000&&running)persist();requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
+let holdTimer=0,holdPoint:Vec2|null=null;
+function cancelHold(){clearTimeout(holdTimer);holdPoint=null;}
 canvas.addEventListener("pointerdown",e=>{
-  if(!settings.interactionMode)return;
-  const point={x:e.clientX,y:e.clientY},pet=[...sim.pets.values()].reverse().find(p=>renderer.hitTest(p.state,point,virtualBounds));
-  if(!pet){const worldPoint={x:e.clientX+virtualBounds.x,y:e.clientY+virtualBounds.y};draggingObject=[...sim.objects].reverse().find(o=>Math.hypot(o.position.x-worldPoint.x,o.position.y-worldPoint.y)<=o.radius+8)??null;if(draggingObject)canvas.setPointerCapture(e.pointerId);return;}
-  dragging=pet.state.id;const worldX=e.clientX+virtualBounds.x,worldY=e.clientY+virtualBounds.y;dragOffset={x:pet.state.body.position.x-worldX,y:pet.state.body.position.y-worldY};dragStart={x:e.clientX,y:e.clientY,at:performance.now()};dragDistance=0;dragWasPickup=false;dragVelocity={x:0,y:0};canvas.setPointerCapture(e.pointerId);
+  if(!settings.interactionMode||e.button!==0||!running||!e.isPrimary||interactions.getLaser().active)return;
+  const point={x:e.clientX,y:e.clientY},pet=petAt(point);
+  if(e.pointerType==="touch"&&(pet||objectAt(point.x,point.y))){
+    cancelHold();
+    holdPoint=point;
+    holdTimer=window.setTimeout(()=>{
+      cancelDrag();
+      interactions.openAt(point.x,point.y);
+    },500);
+  }
+  if(!pet){
+    draggingObject=objectAt(e.clientX,e.clientY);
+    if(draggingObject){
+      sim.stopToy(draggingObject);
+      dragOffset={x:draggingObject.position.x-virtualBounds.x-e.clientX,y:draggingObject.position.y-virtualBounds.y-e.clientY};
+      canvas.setPointerCapture(e.pointerId);
+    }
+    return;
+  }
+  desk.select(pet.state.id);dragging=pet.state.id;const worldX=e.clientX+virtualBounds.x,worldY=e.clientY+virtualBounds.y;dragOffset={x:pet.state.body.position.x-worldX,y:pet.state.body.position.y-worldY};dragStart={x:e.clientX,y:e.clientY,at:performance.now()};dragDistance=0;dragWasPickup=false;dragVelocity={x:0,y:0};canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener("pointermove",e=>{
-  if(draggingObject){draggingObject.position={x:e.clientX+virtualBounds.x,y:e.clientY+virtualBounds.y};return;}
+  if(!e.isPrimary)return;
+  if(holdPoint){
+    if(Math.hypot(e.clientX-holdPoint.x,e.clientY-holdPoint.y)<=6)return;
+    cancelHold();
+  }
+  if(draggingObject){
+    const p=snapObject({x:e.clientX+dragOffset.x,y:e.clientY+dragOffset.y},draggingObject);
+    draggingObject.position={x:p.x+virtualBounds.x,y:p.y+virtualBounds.y};
+    return;
+  }
   if(!dragging)return;const pet=sim.pets.get(dragging);if(!pet)return;
   dragDistance=Math.max(dragDistance,Math.hypot(e.clientX-dragStart.x,e.clientY-dragStart.y));dragVelocity={x:e.movementX||0,y:e.movementY||0};
   if(!dragWasPickup&&dragDistance>6){dragWasPickup=true;pet.state.body.held=true;pet.state.body.grounded=false;pet.receivePickup(interactionWorld({x:e.clientX+virtualBounds.x,y:e.clientY+virtualBounds.y}));}
   if(dragWasPickup)pet.state.body.position={x:e.clientX+virtualBounds.x+dragOffset.x,y:e.clientY+virtualBounds.y+dragOffset.y};
 });
 canvas.addEventListener("pointerup",e=>{
+  if(!e.isPrimary)return;
+  cancelHold();
   if(draggingObject){draggingObject=null;canvas.releasePointerCapture(e.pointerId);persist();return;}
   if(!dragging)return;const pet=sim.pets.get(dragging);
   if(pet){
@@ -195,4 +482,25 @@ canvas.addEventListener("pointerup",e=>{
   dragging=null;dragWasPickup=false;canvas.releasePointerCapture(e.pointerId);persist();
 });
 
-window.addEventListener("keydown",e=>{if(e.ctrlKey&&e.shiftKey&&e.code==="KeyP"){settings.interactionMode=!settings.interactionMode;void bridge.setInteractionMode(settings.interactionMode);document.body.classList.toggle("interaction",settings.interactionMode);persist();}if(e.ctrlKey&&e.shiftKey&&e.code==="KeyL")interactions.toggleLaser();if(e.code==="Escape")ui.close();});
+function cancelDrag(){
+  cancelHold();
+  const pet=dragging?sim.pets.get(dragging):null;
+  if(pet&&dragWasPickup){pet.state.body.held=false;pet.state.body.grounded=false;pet.state.body.surfaceId=null;}
+  dragging=null;dragWasPickup=false;draggingObject=null;
+}
+canvas.addEventListener("pointercancel",cancelDrag);
+canvas.addEventListener("contextmenu",cancelDrag);
+window.addEventListener("blur",cancelDrag);
+window.addEventListener("resize",()=>{delete canvas.dataset.drawn;});
+window.addEventListener("pagehide",persist);
+window.addEventListener("keydown",e=>{
+  if(e.defaultPrevented)return;
+  if(bridge.native&&e.ctrlKey&&e.shiftKey&&e.code==="KeyP")interact(!settings.interactionMode);
+  if(e.ctrlKey&&e.shiftKey&&e.code==="KeyL"&&!e.repeat){e.preventDefault();toggleLaser();}
+  if(e.code==="Escape"){
+    if(furniture.active){furniture.deselect();notify("Placement cancelled");}
+    else if(interactions.getLaser().active)toggleLaser();
+    else if(bridge.native)interact(false);
+    else desk.escape();
+  }
+});

@@ -1,12 +1,48 @@
-/* Cozy procedural pet creator. Kept separate so the desktop overlay remains visually quiet. */
-.creator-layout{align-items:stretch;gap:14px}
-.creator-form{min-width:0}.creator-form select{width:100%}
-.creator-preview-card{width:100%;display:grid;place-items:center;align-content:center;gap:7px;padding:10px;border-radius:16px;background:linear-gradient(155deg,rgba(244,221,190,.12),rgba(255,255,255,.025));border:1px solid rgba(244,218,183,.12);box-shadow:inset 0 1px rgba(255,255,255,.035)}
-#creator-preview{width:240px;max-width:100%;height:auto;border-radius:13px;background:radial-gradient(circle at 70% 18%,rgba(255,236,197,.22),transparent 42%),linear-gradient(#2c2927,#201e1f 72%,#29231f 72%);border:1px solid rgba(255,235,205,.1);image-rendering:pixelated;box-shadow:0 14px 28px rgba(0,0,0,.16),inset 0 -28px rgba(139,100,67,.07)}
-#creator-preview-caption{font:600 9px ui-monospace,monospace;letter-spacing:.035em;text-transform:uppercase;color:#a99a89;text-align:center}
-#creator-markings{background-color:#1b1d25}
-.creator-secondary{width:100%;margin-top:2px;background:rgba(224,167,105,.08);border-color:rgba(224,167,105,.18);color:#e8c99e;font-size:11px;font-weight:700}.creator-secondary:hover{background:rgba(224,167,105,.15);border-color:rgba(224,167,105,.3)}
-#creator-markings-note{padding:8px 10px;margin-top:8px!important;border-radius:10px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.05);line-height:1.45}
+/* The preview and swatches all use the same live renderer as the habitat. */
+#creator-species,#creator-looks,.creator-tools{display:grid;gap:8px;grid-template-columns:repeat(4,minmax(0,1fr))}
+#creator-species{margin:0 0 18px}
+#creator-species button{padding:5px}
+#creator-species button[aria-pressed=true],#creator-looks button[aria-pressed=true]{background:#ffe2a0;box-shadow:inset 2px 2px #ecb86b}
+.creator-layout{display:grid;grid-template-columns:44% 1fr;align-items:center;gap:16px}
+.creator-preview-card{border:2px solid var(--ink);background:var(--pale);margin:0;text-align:center;overflow:hidden}
+#creator-preview{display:block;width:100%;height:auto;image-rendering:pixelated;background:linear-gradient(transparent 86%,#c4eeff 86% 88%,#6988c2 88% 91%,#263562 91%),url(sheets/night-city.png) 40% 20% / auto 165%}
+#creator-preview-caption{border-top:2px solid var(--ink);padding:6px 2px;font:12px/1.3 Mono,monospace}
+.creator-layout .creator-form{gap:7px;align-content:center;min-width:0;margin:0}
+.creator-layout :is(.stack,.color-row){gap:4px;margin:0;font:14px Dot,monospace;min-width:0}
+.creator-layout input,.creator-layout select{width:100%;min-width:0;height:34px}
+.creator-layout .color-row{gap:10px}
+#creator-looks{grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin:16px 0 14px}
+#creator-looks button{padding:3px 0;box-shadow:1px 2px var(--ink)}
+#creator-looks .pet-badge{width:min(100%,32px);height:auto}
+.creator-tools{grid-template-columns:1fr 1fr}
+#cat-extras .stack{gap:4px;margin:0 0 14px;font-size:14px}
+#cat-extras select{width:100%}
+#creator-actions{display:flex;gap:10px}
+#creator-actions button{flex:1}
+.creator-tools .file{position:relative;overflow:hidden}
+.creator-tools .file:focus-within,#personality summary:focus-visible{outline:3px solid #eb8853;outline-offset:2px}
+#creator-photo{position:absolute;inset:0;width:100%;max-width:none;opacity:0;cursor:pointer}
+#creator-markings-note:not(:empty){margin-top:10px}
+#personality{margin:16px 0;border-block:1px dashed #8c928a}
+#personality summary{cursor:pointer;padding:10px 3px}
+#personality summary:hover{background:#ffe7a8}
+#creator-sliders{padding:4px 6px 14px;display:grid;gap:6px}
+#creator-create{width:100%;background:#b1e7d9}
+@media(max-width:460px){
+  .creator-layout{gap:9px;grid-template-columns:40% 1fr}
+  .creator-layout .color-row{gap:5px}
+  #creator-preview-caption{font-size:11px}
+  #creator-looks{gap:4px}
+  #creator-species{gap:5px}
+  #creator-species button{font-size:14px}
+  #creator-looks button{border-width:1px}
+}
+@media(max-width:355px){
+  .creator-layout :is(.color-row,.stack){font-size:12px}
+  .creator-tools{gap:6px}
+  .creator-tools :is(button,.file){font-size:13px;padding:6px 2px}
+  #creator-looks{grid-template-columns:repeat(4,1fr);gap:6px}
+}
 
 /* First-run creature reveal. */
 .onboarding-card-wide{max-width:500px;padding-top:30px}
@@ -15,4 +51,3 @@
 .onboarding-preview-wrap small{font:600 9px ui-monospace,monospace;letter-spacing:.035em;text-transform:uppercase;color:#a99a89;text-align:center}
 .onboarding-preview-small{margin-top:-10px;margin-bottom:14px}.onboarding-preview-small canvas{max-height:142px;object-fit:cover;object-position:center bottom}
 @media(max-height:760px){.onboarding-card-wide{padding-top:24px;padding-bottom:24px}.onboarding-preview-wrap canvas{max-height:145px;object-fit:cover;object-position:center bottom}.onboarding-species{margin-bottom:12px}.onboarding-card h2{margin-bottom:14px}}
-@media(min-width:350px){.creator-layout{display:grid;grid-template-columns:minmax(0,1fr) 150px}.creator-preview-card{min-width:0}#creator-preview{width:145px}.creator-form{min-width:0}}

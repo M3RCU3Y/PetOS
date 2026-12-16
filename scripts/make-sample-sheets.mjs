@@ -321,7 +321,6 @@ function sheetSpec(file, layout) {
 }
 
 const SPECIES_ART = [
-  { id: "cat", species: "cat", name: "Illustrated Cat", coat: "#d78a4f", accent: "#f2d1a3", eye: "#a7c96b" },
   { id: "dog", species: "dog", name: "Illustrated Dog", coat: "#b7824c", accent: "#ead2a7", eye: "#5a4635" }
 ];
 

@@ -16,7 +16,19 @@ test("species profiles genuinely differ",()=>{assert.ok(SPECIES.dog.defaultPerso
 
 test("desktop geometry becomes walkable taskbar and window surfaces",()=>{const monitors=[{id:"m",rect:{x:0,y:0,width:1920,height:1080},workArea:{x:0,y:0,width:1920,height:1040},primary:true,scaleFactor:1}];const windows=[{id:"code",title:"Code",app:"Code.exe",rect:{x:400,y:200,width:900,height:700},visible:true,foreground:true,minimized:false}];const s=surfacesFromDesktop(monitors,windows);assert.ok(s.some(x=>x.kind==="taskbar"&&x.walkY===1040));assert.ok(s.some(x=>x.id==="window:code"&&x.walkY===200));});
 
-test("physics lands a falling pet on a surface",()=>{const pet=new Pet({id:"fall",name:"Fall",species:"cat",nowMs:0,x:500,y:1000},new SeededRandom(6));pet.state.body.grounded=false;pet.state.body.velocity.y=100;const w=calmDesktop(1000);new PetPhysics().update(pet.state,w,100);assert.equal(pet.state.body.grounded,true);assert.equal(pet.state.body.surfaceId,"taskbar:primary");});
+test("physics waits until paws cross the surface and then lands exactly on it",()=>{
+  const pet=new Pet({id:"fall",name:"Fall",species:"cat",nowMs:0,x:500,y:1000},new SeededRandom(6));
+  const {body}=pet.state,world=calmDesktop(1000),physics=new PetPhysics();
+  body.grounded=false;body.velocity.y=100;
+  physics.update(pet.state,world,50);
+  assert.equal(body.grounded,false,"a cat 33 pixels above a shelf is still in the air");
+  assert.ok(body.position.y>1000 && body.position.y<1040);
+  for(let i=1;i<=5&&!body.grounded;i++)physics.update(pet.state,world,50);
+  assert.equal(body.grounded,true);
+  assert.equal(body.position.y,1040);
+  assert.equal(body.surfaceId,"taskbar:primary");
+  assert.equal(body.velocity.y,0);
+});
 
 test("pet save/restore preserves learned memory",()=>{const pet=new Pet({id:"save",name:"Save",species:"cat",nowMs:0},new SeededRandom(7));const w=calmDesktop(1);w.currentSurface={id:"window:test",kind:"window",rect:{x:0,y:400,width:500,height:500},walkY:400};for(let i=0;i<5;i++)pet.receivePetting(w,1);const restored=Pet.fromSave(pet.save(),new SeededRandom(8));assert.equal(restored.state.name,"Save");assert.ok(restored.memory.preferenceForSurface("window:test")>.2);});
 

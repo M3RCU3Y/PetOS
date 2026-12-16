@@ -1,8 +1,21 @@
-# PetOS 🐾
+# PetOS
 
-**A living-creature simulation that inhabits your desktop.**
+Mochi, Sora and Pepper live on a rainy pixel-art rooftop. They explore, follow the cursor, play with toys and settle down during a focus session. Their decisions run locally by default. Existing saves keep their own pets.
 
-PetOS is not a random sprite wandering over your taskbar. Every pet has species instincts, personality, drives, affect, memory, learned preferences, relationships, a body, and a model of the desktop world. The operating system becomes habitat: taskbars are floors, window tops are ledges, furniture is shelter, the cursor can become prey, and other pets are social agents.
+![A calico plays with yarn beside friends on the sunset pier](PetOS-friends.gif)
+
+This nine-second preview uses scripted movement and the same pixel drawings as the app.
+
+## Start here
+
+- Double-click **PetOS.html** for the self-contained desktop. Each browser or app keeps its own saves. Use the backup controls in Settings to move a world between them.
+- Double-click **PetOS-Workshop.html** to try the eight kitten looks, slow down a walk or step through a pose. **Free roam** is a separate playground and keeps your saved world untouched.
+- On Windows, **PetOS.exe** starts a transparent, click-through habitat over your apps. Click the PetOS tray icon and choose **Open PetOS** for the full desktop. Launching the app again also opens it. Choose **Interact with pets** for direct interaction over Windows. **Done** or **Esc** returns to click-through mode.
+- In **My pets**, choose a portrait or use the arrows. Stroke a relaxed kitten once for a wave or twice in quick succession to see it knead. Try **Nap** near a spare bed, then **Wake** for a yawn and stretch. Use **Edit pet** to change the name, appearance or personality while keeping the pet’s memories.
+- In **Habitat**, switch between **Rooftop**, **Sunset** and **Moonlight**. Choose clear skies, rain or snow. Place and drag furniture, roll a ball of yarn into play or start a laser game. Right-click a pet to see care options.
+- In **Settings**, choose Small, Classic or Large. The app limits pet size on crowded screens. A minimized window reopens from the taskbar.
+- **Photos** follows one pet or frames the whole scene. Download a PNG or keep up to six snapshots on this device. The camera only draws PetOS artwork.
+- **Focus timer** supports work and break lengths, pause and resume. The remaining time stays visible in the taskbar.
 
 ## What is implemented
 
@@ -21,7 +34,7 @@ PetOS is not a random sprite wandering over your taskbar. Every pet has species 
 - Multi-step search chains for remembered objects (travel → miss → search nearby → frustration → give up)
 - Personality drift from lived experience; sleep-time memory consolidation; favorite toys/places/apps
 - Multi-pet life: cuddling, play fighting, bed sharing vs. bed contests, newcomer curiosity, rival avoidance
-- Daily routines (morning stretch, mealtime, evening wind-down) and deterministic weather — with on-screen rain, snow and storm ambience — plus seasonal events
+- Daily routines and seasonal events, with animated rain on the PetOS desktop
 - **Focus companion (Pomodoro)**: pets settle while you work and come visit during breaks
 - Adoption days are remembered: diary celebration, all-day mood boost and a party hat
 - Optional Cortex layer: local Ollama provider suggests high-level intentions shown as thought bubbles; fully functional without it
@@ -35,6 +48,7 @@ PetOS is not a random sprite wandering over your taskbar. Every pet has species 
 - **Sprite-sheet pipeline**: packs can ship real art (`appearance.sheet`: strip image, frame size, per-behavior rows) with behavior alias resolution and graceful fallback to procedural art until sheets load
 - Real-pet recreation: photo import extracts coat/accent/eye palette **and classifies markings** (tuxedo / tabby / patched / uniform) rendered on the procedural pet
 - Live pet preview in the creator; local photo gallery of desktop snapshots
+- Cats, puppies, rabbits and birds share their hand-coded pixel poses with their live portraits. Imported packs can supply their own artwork.
 - Pose-based pixel renderer: species-specific skeletons, walk/run cycles, tails, blinking, gaze tracking, squash & stretch, sleep Z's, startle marks, dust and speed lines
 - Interaction mode: pet, feed, brush, wake, call (personality decides if they bother), drag/toss, right-click menu, laser pointer (`Ctrl+Shift+L`)
 - Procedural sound engine with species vocals, cooldowns, volume control and quiet hours (auto during gaming)
@@ -44,7 +58,7 @@ PetOS is not a random sprite wandering over your taskbar. Every pet has species 
 - Launch-at-login toggle (Tauri autostart plugin)
 - Optional Cortex providers: Ollama (local), OpenAI, OpenRouter, Google Gemini and Anthropic — keys stay local; everything works with Cortex off
 - Browser/mock desktop mode for development without Windows
-- Onboarding flow: pick a species, name them, choose a temperament
+- Manage pets and create custom companions from the launcher
 - No GitHub Actions requirement
 
 ## Architecture
@@ -62,61 +76,32 @@ Browser mock sensors ──┼─> World Model ─> Pet Brain ─> Decision
 
 The simulation core does not know about Tauri or Windows. That means cognition can be tested headlessly and the same pet can later inhabit macOS/Linux adapters.
 
-## Run the headless simulation
+## Development
 
-Requirements: Node.js 22+ and TypeScript.
+Use Node.js 22 or newer and pnpm. The build uses the platform-specific esbuild binary.
 
-```bash
-npm install
+```powershell
+pnpm install --frozen-lockfile --ignore-scripts
 npm test
-npm run demo
-```
-
-## Run the browser habitat preview
-
-```bash
-npm install
 npm run dev:web
 ```
 
-Open `http://127.0.0.1:4173/`. This uses a fake desktop/window topology but runs the real cognition, physics, rendering and persistence layers.
+The web server defaults to http://127.0.0.1:4173/. Open the [cat workshop](http://127.0.0.1:4173/cat-lab.html) to slow a walk, step through a pose, or try free roam. Set PETOS_PORT to use a different port. The browser simulation treats the PetOS window and the rooftop as real surfaces. Run `npm run offline` to regenerate PetOS.html and PetOS-Workshop.html, or `npm run demo` to run the headless simulation.
 
-## Run PetOS on Windows
+### Windows
 
-Install Node.js 22+, Rust stable, the MSVC build tools/WebView2 prerequisites required by Tauri, then:
-
-```powershell
-npm install
-npm run tauri:dev
-```
-
-Build an installer with:
+Use stable Rust with the MSVC toolchain, Visual Studio C++ Build Tools, and WebView2. Run `npm run tauri:dev` for development with the default web port. For an installer, use `npm run tauri:build`. To build the standalone executable with the latest web assets, run these commands from the repository root.
 
 ```powershell
-npm run tauri:build
+npm run build
+$env:CARGO_INCREMENTAL = '0'
+cargo +stable-x86_64-pc-windows-msvc build --release -j 1 --locked --features custom-protocol --manifest-path src-tauri/Cargo.toml
+Copy-Item src-tauri/target/release/petos.exe PetOS.exe
 ```
-
-> **Building from a path with spaces?** The MinGW resource compiler (`windres`) used by the
-> windows-gnu toolchain fails when the project path contains spaces. This repo ships
-> `src-tauri/.cargo/config.toml` which points the cargo target directory at a space-free
-> location, so `cargo check`/`tauri dev` work out of the box. See `docs/STATUS.md`.
-
-PetOS intentionally does not require GitHub Actions. Build and test locally.
-
-## Interaction
-
-PetOS normally uses click-through mode so it does not steal clicks from your applications. Open the tray menu and choose **Interact with pets**, or use the settings panel (`Ctrl + Shift + P` toggles it), to make the overlay interactive:
-
-- **Drag** a pet to pick it up (shy pets dislike sudden grabs)
-- Right-click a pet for the context menu: **pet / feed / brush / wake / call**
-- Independent pets may ignore calls; clingy ones come running
-- `Ctrl + Shift + L` toggles the laser pointer — pets will chase it
-
-Personality modifies every reaction: playful pets live for toys, independent ones barely look up.
 
 ## Pet packs
 
-A pack is deliberately simple JSON. Appearance, personality, markings and optional sprite sheets:
+A JSON pack describes appearance, personality, markings and optional sprite sheets.
 
 ```json
 {
@@ -153,19 +138,13 @@ A pack is deliberately simple JSON. Appearance, personality, markings and option
 
 ### Bringing your own art
 
-The `sheet` is a horizontal strip of equally sized frames; each row is one animation
-loop. Behaviors resolve to a row by name (`idle`, `walk`, `run`, `sleep`, `eat`,
-`groom`, `stalk`, `pounce`, …), then fall back through sensible aliases and finally to
-`default`. Put the image under `web/sheets/`, reference it relatively, and PetOS plays
-it automatically — procedural art renders until the sheet loads, so a missing file is
-never fatal. Two generated demo packs ("Pixel Cat / Pixel Dog (sprite demo)") are
-built in as living examples of the format.
+Each row of a sheet contains one animation. The renderer first looks for a matching behavior, then tries an alias and finally the default row. Place the exported PNG under `web/sheets/`, rebuild the app, then import the matching JSON in **Pet packs**. Packs without a sheet use the live pixel renderer. See [the art guide](docs/CAT-ART-PIPELINE.md) for the workshop and preview commands.
 
 The pack format is intentionally data-driven so sounds, accessories and custom behaviors can be added without contaminating the simulation core.
 
 ## Privacy model
 
-PetOS ships a real privacy dial, not a promise:
+Choose how much desktop context pets receive in Settings.
 
 - **Blind (0)** — geometry only. App names are stripped, window titles scrubbed, and no activity inference reaches the brain. Pets see floors, ledges and your cursor; nothing else.
 - **Ambient (1, default)** — adds foreground app identity and broad activity categories (gaming / media / fullscreen).

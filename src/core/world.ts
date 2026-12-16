@@ -1,4 +1,5 @@
 import { distance } from "./math.js";
+import { objectSize } from "./habitat.js";
 import type { DesktopWindow, MonitorInfo, PetState, Surface, Vec2, WorldObject, WorldSnapshot } from "./types.js";
 
 export function surfacesFromDesktop(monitors: MonitorInfo[], windows: DesktopWindow[], objects: WorldObject[] = []): Surface[] {
@@ -42,9 +43,10 @@ export function surfacesFromDesktop(monitors: MonitorInfo[], windows: DesktopWin
   }
   for (const obj of objects) {
     if (obj.kind === "bed" || obj.kind === "box" || obj.kind === "tunnel") {
-      surfaces.push({ id: `object:${obj.id}`, kind: "furniture", rect: { x: obj.position.x - obj.radius, y: obj.position.y - obj.radius, width: obj.radius * 2, height: obj.radius * 2 }, walkY: obj.position.y - obj.radius, comfort: obj.comfort ?? .8 });
+      const top=obj.position.y-objectSize(obj).surface;
+      surfaces.push({ id: `object:${obj.id}`, kind: "furniture", rect: { x: obj.position.x - obj.radius, y:top, width: obj.radius * 2, height:obj.position.y-top }, walkY:top, comfort: obj.comfort ?? .8 });
     } else if (obj.kind === "perch") {
-      const barY = obj.position.y - obj.radius * 1.7;
+      const barY = obj.position.y - objectSize(obj).surface;
       surfaces.push({ id: `object:${obj.id}`, kind: "furniture", rect: { x: obj.position.x - obj.radius * .7, y: barY, width: obj.radius * 1.4, height: 5 }, walkY: barY, comfort: obj.comfort ?? .55 });
     }
   }

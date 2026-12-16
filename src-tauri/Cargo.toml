@@ -11,6 +11,9 @@ name = "petos_lib"
 # makes recent Rust GNU toolchains emit more than 65,535 PE exports on Windows.
 crate-type = ["staticlib", "rlib"]
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

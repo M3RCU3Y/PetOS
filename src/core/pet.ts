@@ -1,4 +1,5 @@
 import { PetBrain } from "./brain.js";
+import { edgePadding, patrolRange } from "./habitat.js";
 import { clamp, lerp } from "./math.js";
 import { PetMemory } from "./memory.js";
 import { SeededRandom, type RandomSource } from "./rng.js";
@@ -45,25 +46,102 @@ export class Pet {
     return pet;
   }
 
+  private request: { decision: Decision; until: number; nap?:{start:number;bed?:string} } | null = null;
+  private strollUntil = 0;
+
+  /** A short interaction gets priority over routines, then autonomy resumes. */
+  invite(behavior: "play_toy" | "eat" | "drink" | "groom" | "seek_user" | "stretch" | "sit", now: number, duration: number, targetId?: string, point?: {x:number;y:number}): void {
+    const decision: Decision = {behavior, reason:"invited by you", score:1, allScores:[],
+      ...(targetId ? {targetId} : {}), ...(point ? {targetPosition:point} : {})};
+    this.request = {decision, until:now+duration};
+    this.state.behaviorSinceMs = now;
+    this.state.lastInteractionMs = now;
+  }
+
+  get napping(){return this.state.behavior==="sleep"||!!this.request?.nap;}
+
+  nap(nowMs:number):void{
+    this.request={decision:{behavior:"sleep",reason:"settling down for a nap",score:1,allScores:[]},
+      until:nowMs+40_000,nap:{start:nowMs}};
+  }
+
+  // Walk to a nearby, unoccupied bed on this level if the path is clear.
+  // A distant bed, a neighbour in the way or a moved prop means a nap here.
+  private napDecision(world:WorldSnapshot,nap:{start:number;bed?:string}):Decision{
+    if(nap.bed==="")return this.request!.decision;
+    const {body,species}=this.state,{x,y}=body.position;
+    const limit=SPECIES[species].movement.walkSpeed*6;
+    const gap=97*(world.petScale??1);
+    const beds=world.objects.filter(o=>o.kind==="bed"&&Math.abs(o.position.y-y)<27&&
+      Math.abs(o.position.x-x)<limit&&!world.nearbyPets.some(peer=>
+        Math.abs(peer.position.y-o.position.y)<40&&
+        (Math.abs(peer.position.x-o.position.x)<gap||
+        (peer.position.x-x)*(peer.position.x-o.position.x)<0)));
+    nap.bed??=beds.sort((a,b)=>Math.abs(a.position.x-x)-Math.abs(b.position.x-x))[0]?.id??"";
+    const bed=beds.find(o=>o.id===nap.bed);
+    if(bed&&world.nowMs-nap.start<7200&&
+        (body.surfaceId!=="object:"+bed.id||Math.abs(bed.position.x-x)>8)){
+      return {behavior:"walk",score:1,reason:"going to bed",targetId:bed.id,allScores:[]};
+    }
+    nap.bed="";
+    return this.request!.decision;
+  }
+
+  private stroll(world:WorldSnapshot, decision:Decision):Decision {
+    const {body} = this.state;
+    const surface = world.currentSurface;
+    if (!surface || !body.grounded || decision.targetId || decision.targetPosition ||
+        !["walk", "run", "zoomies"].includes(decision.behavior)) return decision;
+    const count=world.nearbyPets.length+1,width=surface.rect.width;
+    const margin = Math.min(edgePadding(width,count,world.petScale),width/4);
+    let left = surface.rect.x+margin, right=surface.rect.x+width-margin;
+    const x=body.position.x;
+    if(count>1&&decision.behavior==="walk"&&(surface.kind==="taskbar"||surface.kind==="monitor_floor")){
+      ({left,right}=patrolRange(this.state,world,surface.rect.x,surface.rect.x+width));
+      if(right-left<24)return {...decision,targetPosition:{x,y:surface.walkY}};
+    }
+    if (body.target && world.nowMs < this.strollUntil && Math.abs(body.position.x-body.target.x)>14 &&
+        body.target.x>=left && body.target.x<=right) return {...decision,targetPosition:body.target};
+    const dir = right-left<180?(x-left<right-x?1:-1):x-left<90 ? 1 : right-x<90 ? -1 : this.rng.next()<.5 ? -1 : 1;
+    const stride = this.rng.between(110, Math.max(150,Math.min(460, surface.rect.width*.55)));
+    this.strollUntil = world.nowMs + 7500;
+    const first=clamp(x+stride*dir,left,right),other=clamp(x-stride*dir,left,right);
+    const room=(at:number)=>world.nearbyPets.reduce((free,p)=>Math.abs(p.position.y-body.position.y)>60?
+      free:Math.min(free,Math.abs(p.position.x-at)),Math.min(170,Math.abs(x-at)));
+    const destination=room(first)+36<room(other)?other:first;
+    return {...decision, targetPosition:{x:destination,y:surface.walkY}};
+  }
+
   tick(world: WorldSnapshot, dtMs = world.dtMs): Decision {
     const dt = Math.min(dtMs, 1000) / 1000;
     this.updateDrives(world,dt);
     this.updateAffect(world,dt);
     this.memory.decay(dt);
-    const routineStep=this.routines.tick(this.state,world,world.nowMs);
-    let decision;
-    if(routineStep){
-      decision={behavior:routineStep.behavior as any,score:1,reason:routineStep.note,...(routineStep.targetId?{targetId:routineStep.targetId}:{}),...(world.currentSurface?{targetPosition:{x:world.currentSurface.rect.x+world.currentSurface.rect.width/2,y:world.currentSurface.walkY}}:{}),allScores:[]};
-      this.state.behaviorTargetId=routineStep.targetId;
-    } else {
-      decision=this.brain.decide(this.state,world,this.memory);
+    if (this.request && (world.nowMs >= this.request.until || this.state.body.held ||
+        (this.request.decision.targetId && !world.objects.some(o=>o.id===this.request!.decision.targetId)))) {
+      this.request=null;
+      this.state.behaviorSinceMs=world.nowMs-16000;
     }
-    if (decision.behavior !== this.state.behavior) {
+    const quiet=world.focusWork&&!this.request&&!this.state.body.held &&
+      this.state.drives.hunger<.75 && this.state.drives.thirst<.75;
+    const routineStep=this.request||quiet ? null : this.routines.tick(this.state,world,world.nowMs);
+    let decision:Decision = this.request?.nap?this.napDecision(world,this.request.nap):this.request?.decision ?? (quiet ? {
+      behavior:this.state.drives.fatigue>.45?"sleep":"sit", reason:"keeping quiet during focus", score:1, allScores:[]
+    } : routineStep ? {
+      behavior:routineStep.behavior as Decision["behavior"],score:1,reason:routineStep.note,
+      ...(routineStep.targetId?{targetId:routineStep.targetId}:{}),allScores:[]
+    } : this.brain.decide(this.state,world,this.memory));
+    const changed=decision.behavior!==this.state.behavior;
+    if(changed) {
       this.state.behavior = decision.behavior;
       this.state.behaviorSinceMs = world.nowMs;
-      this.state.behaviorTargetId = decision.targetId ?? null;
-      this.state.body.target = decision.targetPosition ? {...decision.targetPosition} : null;
-    } else if (decision.targetPosition) this.state.body.target = {...decision.targetPosition};
+      this.strollUntil=0;
+    }
+    if (decision.reason!=="behavior inertia" || changed) {
+      decision=this.stroll(world,decision);
+      this.state.behaviorTargetId=decision.targetId??null;
+      this.state.body.target=decision.targetPosition?{...decision.targetPosition}:null;
+    }
     this.state.ageSeconds += dt;
     this.diary.trackBehavior(this.state.behavior,dtMs);
     if(world.currentSurface)this.diary.trackSurface(world.currentSurface.id);
@@ -99,8 +177,9 @@ export class Pet {
     if(seasonalEvent)this.state.drives.play=clamp(this.state.drives.play+(seasonalEvent.energyBonus??.0)*dt*.0008);
     const d=this.state.drives,p=this.state.personality,b=this.state.behavior;
     d.fatigue = clamp(d.fatigue + dt*(.00045 + p.energy*.0003) - (b==="sleep"?dt*.0085:0));
-    d.hunger = clamp(d.hunger + dt*.00022 - (b==="eat"?dt*.02:0));
-    d.thirst = clamp(d.thirst + dt*.0003 - (b==="drink"?dt*.025:0));
+    const contact=world.objects.some(o=>o.id===this.state.behaviorTargetId&&Math.hypot(o.position.x-this.state.body.position.x,o.position.y-this.state.body.position.y)<40);
+    d.hunger = clamp(d.hunger + dt*.00022 - (b==="eat"&&contact?dt*.035:0));
+    d.thirst = clamp(d.thirst + dt*.0003 - (b==="drink"&&contact?dt*.025:0));
     d.play = clamp(d.play + dt*.00055*(.5+p.playfulness) - (["chase_cursor","play_toy","play_pet","zoomies","pounce","scratch"].includes(b)?dt*.005:0));
     d.social = clamp(d.social + dt*.00035*(.5+p.sociability) - (["seek_user","play_pet","greet_pet","follow_pet"].includes(b)?dt*.0035:0));
     d.curiosity = clamp(d.curiosity + dt*.00042*(.5+p.curiosity) - (["investigate","walk","perch"].includes(b)?dt*.0025:0));
@@ -120,6 +199,20 @@ export class Pet {
 
   receivePetting(world:WorldSnapshot,intensity=.5):void {
     const amount=clamp(intensity);
+    const {body,behavior,species,affect}=this.state;
+    // Pause a casual patrol to acknowledge a stroke. Leave naps, meals,
+    // play sessions and other active care requests alone.
+    if(amount>0&&species==="cat"&&body.grounded&&!body.held&&affect.stress<.4&&
+      (!this.request||this.request.decision.behavior==="sit")&&
+      ["walk","idle","sit","perch","greet_pet"].includes(behavior)){
+      const another=world.nowMs-(this.state.lastPettingMs??-Infinity)<1600;
+      if(another){
+        const active=this.state.kneadingSinceMs;
+        if(active===undefined||world.nowMs-active>=2100)this.state.kneadingSinceMs=world.nowMs;
+      }
+      this.invite("sit",world.nowMs,another?2300:1550);
+      this.state.lastPettingMs=world.nowMs;
+    }
     this.state.bond=clamp(this.state.bond+amount*.012);
     this.state.drives.social=clamp(this.state.drives.social-amount*.08);
     this.state.affect.valence=clamp(this.state.affect.valence+amount*.12,-1,1);
@@ -147,6 +240,7 @@ export class Pet {
       this.state.boredom=clamp(this.state.boredom+.02);
       return false;
     }
+    this.invite("seek_user",world.nowMs,5000,undefined,target);
     this.state.body.target={...target};
     this.state.behavior="seek_user";
     this.state.behaviorSinceMs=world.nowMs;
@@ -155,7 +249,8 @@ export class Pet {
   }
 
   wakeUp(world:WorldSnapshot):void{
-    if(this.state.behavior!=="sleep")return;
+    if(!this.napping)return;
+    this.invite("stretch",world.nowMs,2000);
     this.state.behavior="stretch";
     this.state.behaviorSinceMs=world.nowMs;
     this.state.affect.arousal=clamp(this.state.affect.arousal+.3);

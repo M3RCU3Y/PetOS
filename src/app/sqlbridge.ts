@@ -17,8 +17,7 @@ const DB_LABEL = "sqlite:petos.db";
 
 /**
  * Opens the PetOS SQLite database through the Tauri SQL plugin's raw invoke surface.
- * We call `plugin:sql|*` commands directly because this project ships unbundled ES
- * modules and cannot import the plugin's npm client. Returns null in the browser
+ * The plugin expects the command arguments db, query and values. Returns null in the browser
  * habitat or whenever the plugin is unavailable — callers must fall back gracefully.
  */
 export async function openPetosDb(): Promise<SqlDatabase | null> {
@@ -28,10 +27,10 @@ export async function openPetosDb(): Promise<SqlDatabase | null> {
     await invoke("plugin:sql|load", { db: DB_LABEL });
     const db: SqlDatabase = {
       async select<T>(sql: string, values: unknown[] = []): Promise<T[]> {
-        return invoke<T[]>("plugin:sql|select", { db: DB_LABEL, sql, values });
+        return invoke<T[]>("plugin:sql|select", { db: DB_LABEL, query: sql, values });
       },
       async execute(sql: string, values: unknown[] = []): Promise<void> {
-        await invoke("plugin:sql|execute", { db: DB_LABEL, sql, values });
+        await invoke("plugin:sql|execute", { db: DB_LABEL, query: sql, values });
       }
     };
     await ensureSchema(db);
@@ -110,9 +109,11 @@ export async function loadStateFromDb(db: SqlDatabase): Promise<PersistedAppStat
       ...(r.comfort === null || r.comfort === undefined ? {} : { comfort: Number(r.comfort) }),
       ...(r.contents ? { contents: r.contents as "food" | "water" } : {})
     }));
+    const areasJson=settingRows.find(s=>s.key==="areas")?.value_json;
     const settingsJson = settingRows.find(s => s.key === "app")?.value_json;
     return {
       version: 1,
+      ...(areasJson?{areas:JSON.parse(areasJson)}:{}),
       pets,
       objects,
       settings: settingsJson ? JSON.parse(settingsJson) : {}
@@ -124,8 +125,7 @@ export async function loadStateFromDb(db: SqlDatabase): Promise<PersistedAppStat
 }
 
 export async function saveStateToDb(db: SqlDatabase, state: PersistedAppState): Promise<void> {
-  await db.execute(`DELETE FROM objects`);
-  await db.execute(`DELETE FROM pets`);
+  // Keep existing rows available until the replacement records have been written.
   for (const obj of state.objects) {
     await db.execute(
       `INSERT OR REPLACE INTO objects (id,kind,x,y,radius,comfort,contents) VALUES (?,?,?,?,?,?,?)`,
@@ -156,9 +156,19 @@ export async function saveStateToDb(db: SqlDatabase, state: PersistedAppState): 
       ]
     );
   }
+  const prune = async (table:"pets"|"objects", ids:string[]) => {
+    const condition = ids.length ? " WHERE id NOT IN ("+ids.map(()=>"?").join(",")+")" : "";
+    await db.execute("DELETE FROM "+table+condition,ids);
+  };
+  await prune("pets",state.pets.map(p=>p.save.state.id));
+  await prune("objects",state.objects.map(o=>o.id));
   await db.execute(
     `INSERT OR REPLACE INTO settings (key,value_json) VALUES ('app',?)`,
     [JSON.stringify(state.settings)]
+  );
+  if(state.areas)await db.execute(
+    `INSERT OR REPLACE INTO settings (key,value_json) VALUES ('areas',?)`,
+    [JSON.stringify(state.areas)]
   );
 }
 

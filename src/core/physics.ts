@@ -1,4 +1,5 @@
 import { clamp, distance } from "./math.js";
+import { companionScale, edgePadding, objectSize, patrolRange } from "./habitat.js";
 import { buildSurfaceGraph, planRoute, type PathEdge } from "./pathfinding.js";
 import { SPECIES } from "./species.js";
 import type { PetState, Surface, Vec2, WorldSnapshot } from "./types.js";
@@ -13,14 +14,28 @@ const MAX_FLIGHT_MS = 7000;
 export class PetPhysics {
   private routeCache = new Map<string, { targetId:string; route:PathEdge[]; stepIndex:number }>();
   private climbs = new Map<string,ClimbContext>();
+  private readonly strides=new WeakMap<PetState,number>();
   private flights = new Map<string,FlightState>();
 
-  update(state:PetState, world:WorldSnapshot, dtMs:number):void{
+  update(state:PetState, world:WorldSnapshot, dtMs:number,settleX?:number):void{
     const dt=Math.min(dtMs,50)/1000;
     const profile=SPECIES[state.species].movement;
     const body=state.body;
     if(body.held){body.velocity={x:0,y:0};this.flights.delete(state.id);this.climbs.delete(state.id);return;}
     const now=world.nowMs;
+    // Detach before any traversal can early-return after a display disconnects.
+    const screen=this.virtualBounds(world);
+    const side=world.petScale!==undefined||state.species==="cat"?edgePadding(screen.width,world.nearbyPets.length+1,world.petScale):42;
+    if(body.position.x<screen.x||body.position.x>screen.x+screen.width||
+       body.position.y<screen.y-100||body.position.y>screen.y+screen.height+100){
+      this.climbs.delete(state.id);this.flights.delete(state.id);this.routeCache.delete(state.id);
+      body.grounded=false;body.surfaceId=null;body.target=null;
+      body.velocity={x:0,y:0};
+      body.position.x=clamp(body.position.x,screen.x+side,screen.x+screen.width-side);
+      body.position.y=clamp(body.position.y,screen.y+70,screen.y+screen.height-1);
+      const floor=world.surfaces.find(s=>(s.kind==="taskbar"||s.kind==="monitor_floor")&&body.position.x>=s.rect.x&&body.position.x<=s.rect.x+s.rect.width);
+      if(floor && body.position.y>floor.walkY)body.position.y=floor.walkY;
+    }
 
     if(this.flights.has(state.id)){
       if(this.updateFlight(state,world,dt)){this.clampIntoWorld(state,world);return;}
@@ -30,11 +45,13 @@ export class PetPhysics {
       if(this.updateTraversal(state,world,dt,now)){this.clampIntoWorld(state,world);return;}
     }
 
-    const target=this.resolveTarget(state,world);
+    const settling=settleX!==undefined&&(state.behavior==="sit"||state.behavior==="idle");
+    const directTarget=settling?{x:settleX,y:body.position.y}:this.resolveTarget(state,world);
     const isBird=state.species==="bird";
     const isRabbit=state.species==="rabbit";
     const behavior=state.behavior;
-    const routedTarget=this.resolveRoutedTarget(state,world,target);
+    const routedTarget=this.resolveRoutedTarget(state,world,directTarget);
+    const target=routedTarget??directTarget;
 
     if(behavior==="climb"&&!this.climbs.has(state.id)){
       const started=this.beginClimb(state,world,target);
@@ -51,25 +68,72 @@ export class PetPhysics {
       }
     }
 
-    if(isRabbit&&(behavior==="walk"||behavior==="investigate")&&body.grounded&&Math.sin(world.nowMs/300)>0.7){
-      this.jump(state,target??undefined);
-    }
-
-    const locomotion=["walk","investigate","seek_user","follow_pet","play_toy","play_pet","greet_pet","hide","perch","eat","drink","scratch","carry_toy","peek","cuddle"].includes(behavior);
+    const locomotion=settling||["walk","investigate","seek_user","follow_pet","play_toy","play_pet","greet_pet","hide","perch","eat","drink","scratch","carry_toy","peek","cuddle"].includes(behavior);
     const stalking=behavior==="stalk";
     const fast=["run","chase_cursor","zoomies","pounce","play_fight"].includes(behavior);
 
     if((target&&(locomotion||fast))||stalking){
-      const tx=stalking?(target??world.cursor.position).x:target!.x;
-      const ty=stalking?(target??world.cursor.position).y:target!.y;
+      let tx=clamp(stalking?(target??world.cursor.position).x:target!.x,screen.x+side,screen.x+screen.width-side);
+      const count=world.nearbyPets.length+1;
+      // On a shared floor, stop nose-to-nose or turn toward open space.
+      // Explicit calls, food and water can still take them past a neighbour.
+      const floor=world.currentSurface?.kind;
+      const shared=floor==="taskbar"||floor==="monitor_floor";
+      const invited=state.lastInteractionMs!==state.adoptedAtMs&&now-state.lastInteractionMs<8000;
+      if(count>1&&body.grounded&&shared&&!settling&&(
+        ["walk","investigate","follow_pet","greet_pet","play_pet","scratch"].includes(behavior)||
+        (!invited&&(behavior==="play_toy"||behavior==="seek_user"))
+      )){
+        const room=patrolRange(state,world,screen.x,screen.x+screen.width);
+        tx=clamp(tx,room.left,room.right);
+      }
       const dx=tx-body.position.x;
       const baseSpeed=stalking?profile.walkSpeed*.45:fast?profile.runSpeed:profile.walkSpeed;
       const speed=locomotion&&behavior==="hide"?baseSpeed*.6:baseSpeed;
-      body.facing=dx<0?-1:1;
-      body.velocity.x=Math.abs(dx)<(stalking?3:4)?0:Math.sign(dx)*speed;
-      if(target&&Math.abs(ty-body.position.y)>42&&body.grounded&&!routedTarget&&!stalking)this.jump(state,target);
+      const walkingCat=state.species==="cat"&&body.grounded;
+      const peer=state.behaviorTargetId&&world.nearbyPets.find(p=>p.id===state.behaviorTargetId);
+      const stopRadius=stalking?3:walkingCat&&dx*body.facing<0&&Math.abs(dx)<11&&(!state.behaviorTargetId||peer)?11:4;
+      if(Math.abs(dx)>stopRadius&&(!walkingCat||Math.abs(body.velocity.x)<8||body.velocity.x*dx>=0))body.facing=dx<0?-1:1;
+      if(Math.abs(dx)<=stopRadius && state.behaviorTargetId){
+        const contact=peer||world.objects.find(o=>o.id===state.behaviorTargetId);
+        if(contact)body.facing=contact.position.x<body.position.x?-1:1;
+      }
+      if(walkingCat){
+        // Decelerate before the destination. The renderer sees the velocity
+        // used for this step, right up to the point where the paws settle.
+        const remaining=Math.abs(dx)-stopRadius;
+        const accel=fast?970:440;
+        const desired=Math.sign(dx)*Math.min(speed,Math.sqrt(2*accel*Math.max(0,remaining)));
+        const change=clamp(desired-body.velocity.x,-accel*dt,accel*dt);
+        body.velocity.x=remaining<=0?0:body.velocity.x+change;
+      }else body.velocity.x=Math.abs(dx)<=stopRadius?0:Math.sign(dx)*speed;
+      // Little travelling bounds, with a few grounded steps between them.
+      // Save full-height jumps for real shelves and ledges. An investigating
+      // rabbit at its destination must never launch in place on a timer.
+      const bed=behavior==="walk"&&body.grounded&&state.behaviorTargetId&&
+        world.objects.find(o=>o.id===state.behaviorTargetId&&o.kind==="bed");
+      if(bed&&Math.abs(dx)<24&&Math.abs(body.position.y-bed.position.y)<5){
+        // A short, gravity-driven hop over the lip. The regular landing
+        // solver catches the cushion on the way back down.
+        body.grounded=false;body.surfaceId=null;
+        body.velocity.y=-Math.sqrt(2*profile.gravity*(objectSize(bed).surface+8));
+      }
+      if(isRabbit&&body.grounded&&!settling&&target&&Math.abs(target.y-body.position.y)<22
+        &&Math.abs(dx)>34&&Math.abs(body.velocity.x)>15){
+        const distance=(this.strides.get(state)??0)+Math.abs(body.velocity.x)*dt;
+        this.strides.set(state,distance);
+        if(distance>=12){
+          this.strides.set(state,0);
+          body.grounded=false;body.surfaceId=null;
+          body.velocity.y=-(fast?175:143);
+        }
+      }
+      if(target&&body.grounded&&!stalking&&target.y<body.position.y-42&&target.y>=body.position.y-60&&Math.abs(dx)<65)this.jump(state,target);
     }else if(["idle","sit","sleep","groom","stretch","startle","hang"].includes(behavior)){
-      body.velocity.x*=Math.pow(.03,dt);
+      if(behavior==="sleep"&&body.grounded)body.velocity.x=0;
+      else if(state.species==="cat"&&body.grounded){
+        body.velocity.x=Math.sign(body.velocity.x)*Math.max(0,Math.abs(body.velocity.x)-dt*620);
+      }else body.velocity.x*=Math.pow(.03,dt);
     }
     if(behavior==="zoomies"&&Math.abs(body.velocity.x)<20)body.velocity.x=body.facing*profile.runSpeed;
     if(!body.grounded){
@@ -81,16 +145,25 @@ export class PetPhysics {
         body.velocity.y+=profile.gravity*dt;
       }
     }
+    const oldX=body.position.x,oldY=body.position.y;
     body.position.x+=body.velocity.x*dt;
     body.position.y+=body.velocity.y*dt;
-    this.resolveCollisions(state,world.surfaces,now);
-    const bounds=this.virtualBounds(world);
-    body.position.x=clamp(body.position.x,bounds.x+10,bounds.x+bounds.width-10);
+    this.resolveCollisions(state,world.surfaces,now,oldY);
+    const bounds=screen;
+    body.position.x=clamp(body.position.x,bounds.x+side,bounds.x+bounds.width-side);
+    if(body.position.y<bounds.y){
+      body.position.y=bounds.y+1;
+      body.velocity.y=Math.max(0,body.velocity.y);
+      body.grounded=false;
+      body.surfaceId=null;
+    }
     if(body.position.y>bounds.y+bounds.height+160){
       const floor=world.surfaces.filter(s=>s.kind==="taskbar"||s.kind==="monitor_floor").sort((a,b)=>Math.abs(a.rect.x-body.position.x)-Math.abs(b.rect.x-body.position.x))[0];
       if(floor){body.position={x:clamp(body.position.x,floor.rect.x,floor.rect.x+floor.rect.width),y:floor.walkY};body.velocity={x:0,y:0};body.grounded=true;body.surfaceId=floor.id;}
     }
-    if(target&&distance(body.position,target)<18&&locomotion)body.velocity.x=0;
+    if(state.species==="cat"){
+      if(dt>0&&body.grounded&&Math.abs(body.position.x-oldX)<.001)body.velocity.x=0;
+    }else if(target&&distance(body.position,target)<4&&locomotion)body.velocity.x=0;
   }
 
   jump(state:PetState,target?:Vec2):void{
@@ -191,9 +264,10 @@ export class PetPhysics {
     if(dy<-26)body.velocity.y=-95;
     else{body.velocity.y+=profile.gravity*dt*.28;if(body.velocity.y>170)body.velocity.y=170;}
     body.grounded=false;
+    const oldY=body.position.y;
     body.position.x+=body.velocity.x*dt;
     body.position.y+=body.velocity.y*dt;
-    this.resolveCollisions(state,world.surfaces,world.nowMs);
+    this.resolveCollisions(state,world.surfaces,world.nowMs,oldY);
     if(body.grounded||dy>400)this.flights.delete(state.id);
     return true;
   }
@@ -202,9 +276,11 @@ export class PetPhysics {
     if(!directTarget||!state.body.grounded)return directTarget;
     const currentSurface=state.body.surfaceId;
     if(!currentSurface)return directTarget;
-    const targetSurface=world.surfaces.find(s=>{
-      return directTarget.x>=s.rect.x&&directTarget.x<=s.rect.x+s.rect.width&&Math.abs(directTarget.y-s.walkY)<20;
-    });
+    const reaches=(s:Surface)=>directTarget.x>=s.rect.x&&directTarget.x<=s.rect.x+s.rect.width&&Math.abs(directTarget.y-s.walkY)<20;
+    // A bed and the floor below it can both be within the vertical
+    // tolerance. Do not take a second jump away from the cushion.
+    if(world.surfaces.some(s=>s.id===currentSurface&&reaches(s)))return directTarget;
+    const targetSurface=world.surfaces.find(reaches);
     if(!targetSurface||targetSurface.id===currentSurface)return directTarget;
     const cached=this.routeCache.get(state.id);
     if(cached&&cached.targetId===targetSurface.id)return this.advanceRoute(state,cached,world.surfaces);
@@ -253,32 +329,49 @@ export class PetPhysics {
   }
 
   private resolveTarget(state:PetState,world:WorldSnapshot):Vec2|null{
-    if(state.body.target)return state.body.target;
+
     const targetId=state.behaviorTargetId;
     if(targetId){
       const object=world.objects.find(o=>o.id===targetId);
       if(object){
         const dx=object.position.x-state.body.position.x,dir=Math.sign(dx||state.body.facing||1);
-        if(state.behavior==="eat"||state.behavior==="drink")return{x:object.position.x-dir*24,y:object.position.y};
-        if(state.behavior==="scratch")return{x:object.position.x-dir*28,y:object.position.y};
+        const size=world.petScale??companionScale(this.virtualBounds(world).width,world.nearbyPets.length+1);
+        if(object.kind==="bed"&&state.body.surfaceId==="object:"+object.id)
+          return {x:object.position.x,y:object.position.y-objectSize(object).surface};
+        if(state.behavior==="eat"||state.behavior==="drink")return{x:object.position.x-dir*24*size,y:object.position.y};
+        if(state.behavior==="play_toy")return{x:object.position.x-dir*32*size,y:object.position.y};
+        if(state.behavior==="scratch")return{x:object.position.x-dir*28*size,y:object.position.y};
         return object.position;
       }
-      const pet=world.nearbyPets.find(p=>p.id===targetId);if(pet)return pet.position;
+      const pet=world.nearbyPets.find(p=>p.id===targetId);
+      if(pet){
+        const dx=pet.position.x-state.body.position.x;
+        const gap=(state.behavior==="cuddle"?52:state.species==="cat"&&pet.species==="cat"?90:76)
+          *(world.petScale??companionScale(this.virtualBounds(world).width,world.nearbyPets.length+1));
+        const dir=Math.sign(dx)||(state.id<pet.id?1:-1);
+        return {x:pet.position.x-dir*gap,y:pet.position.y};
+      }
+      if(state.body.target)return state.body.target;
       const surface=world.surfaces.find(s=>s.id===targetId);if(surface)return{x:surface.rect.x+surface.rect.width/2,y:surface.walkY};
     }
+    if(state.body.target)return state.body.target;
     if(["chase_cursor","pounce","seek_user","stalk"].includes(state.behavior))return world.cursor.position;
     return null;
   }
 
-  private resolveCollisions(state:PetState,surfaces:Surface[],nowMs:number):void{
+  private resolveCollisions(state:PetState,surfaces:Surface[],nowMs:number,oldY:number):void{
     const body=state.body;
     if(body.velocity.y<0)return;
     let landing:Surface|null=null;
     let best=Infinity;
     for(const s of surfaces){
       if(body.position.x<s.rect.x-8||body.position.x>s.rect.x+s.rect.width+8)continue;
-      const dy=s.walkY-body.position.y;
-      if(dy>=-8&&dy<best&&dy<36){best=dy;landing=s;}
+      // The paws must actually cross the ledge. Looking only at the end of
+      // a frame used to pull pets down early and miss fast falls entirely.
+      const crossed=oldY<=s.walkY+1 && body.position.y>=s.walkY-.5;
+      const atFloor=(s.kind==="taskbar"||s.kind==="monitor_floor") && body.position.y>=s.walkY &&
+        body.position.y<=s.walkY+Math.max(64,s.rect.height);
+      if((crossed||atFloor)&&s.walkY<best){best=s.walkY;landing=s;}
     }
     if(landing){
       const impact=body.velocity.y;
@@ -290,20 +383,15 @@ export class PetPhysics {
       }
     }
     else if(body.grounded){
-      const s=body.surfaceId?surfaces.find(x=>x.id===body.surfaceId):undefined;
-      if(!s||body.position.x<s.rect.x-10||body.position.x>s.rect.x+s.rect.width+10){body.grounded=false;body.surfaceId=null;}
+      body.grounded=false;body.surfaceId=null;
     }
   }
 
   private virtualBounds(world:WorldSnapshot){
     if(!world.monitors.length)return{x:0,y:0,width:1920,height:1080};
-    const minX=Math.min(...world.monitors.map(m=>m.rect.x)),minY=Math.min(...world.monitors.map(m=>m.rect.y));
+    const minX=Math.min(...world.monitors.map(m=>m.rect.x));
+    const minY=Math.min(...world.monitors.map(m=>m.rect.y));
     const maxX=Math.max(...world.monitors.map(m=>m.rect.x+m.rect.width)),maxY=Math.max(...world.monitors.map(m=>m.rect.y+m.rect.height));
     return{x:minX,y:minY,width:maxX-minX,height:maxY-minY};
   }
-}
-
-export function nudgeToy(object:{position:{x:number;y:number}},from:Vec2,to:Vec2):void{
-  const dx=to.x-from.x,dy=to.y-from.y,len=Math.hypot(dx,dy)||1;
-  object.position.x+=dx/len*12;object.position.y+=dy/len*6;
 }

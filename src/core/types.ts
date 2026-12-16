@@ -24,7 +24,7 @@ export interface NearbyPet { id:string;species:Species;position:Vec2;behavior:Be
 export interface CursorState { position:Vec2;speed:number;distanceToPet:number;buttons:number; }
 export interface DesktopWindow { id:string;title:string;app:string;rect:Rect;visible:boolean;foreground:boolean;minimized:boolean; }
 export interface MonitorInfo { id:string;rect:Rect;workArea:Rect;primary:boolean;scaleFactor:number; }
-export interface WorldSnapshot { nowMs:number;dtMs:number;userActivity:UserActivity;cursor:CursorState;surfaces:Surface[];objects:WorldObject[];nearbyPets:NearbyPet[];windows:DesktopWindow[];monitors:MonitorInfo[];foregroundApp:string|null;secondsSinceNewWindow:number;currentSurface:Surface|null;interactionMode:boolean;idleSeconds:number;locked:boolean;batteryLevel:number|null;charging:boolean;focusBreak:boolean; }
+export interface WorldSnapshot { petScale?:number;nowMs:number;dtMs:number;userActivity:UserActivity;cursor:CursorState;surfaces:Surface[];objects:WorldObject[];nearbyPets:NearbyPet[];windows:DesktopWindow[];monitors:MonitorInfo[];foregroundApp:string|null;secondsSinceNewWindow:number;currentSurface:Surface|null;interactionMode:boolean;idleSeconds:number;locked:boolean;batteryLevel:number|null;charging:boolean;focusBreak:boolean;focusWork?:boolean; }
 
 export interface DecisionScore { behavior:Behavior;score:number;reason:string;targetId?:string;targetPosition?:Vec2; }
 export interface Decision extends DecisionScore { allScores:DecisionScore[]; }
@@ -34,6 +34,9 @@ export interface EpisodicMemory { id:string;atMs:number;kind:"petting"|"play"|"s
 
 export interface PetState {
   id:string;name:string;species:Species;personality:Personality;drives:Drives;affect:Affect;body:BodyState;behavior:Behavior;behaviorSinceMs:number;behaviorTargetId:string|null;ageSeconds:number;bond:number;lastInteractionMs:number;
+  lastPettingMs?:number;
+  kneadingSinceMs?:number;
+  lastBatMs?:number;
   /** When the pet moved in — anniversaries are celebrated. */
   adoptedAtMs:number;
   frustration:number;boredom:number;novelty:number;habitStrength:number;favoriteSurfaceId:string|null;
@@ -46,13 +49,23 @@ export interface PetSave {
   relationships:Record<string,number|Relationship>;
 }
 
-export type MarkingPattern = "uniform" | "tuxedo" | "tabby" | "patched";
+export type MarkingPattern = "uniform" | "tuxedo" | "tabby" | "patched" | "point" | "calico";
 export interface SheetAnimation { row:number;frames:number;fps?:number; }
 export interface SpriteSheet { src:string;frameWidth:number;frameHeight:number;fps?:number;default:SheetAnimation;animations:Record<string,SheetAnimation>; }
-export interface PetAppearance { coat:string;accent:string;eye:string;scale:number;sheet?:SpriteSheet;markings?:MarkingPattern; }
+export interface PetAppearance {
+  art?:"custom"|"orange"|"gray"|"colorpoint";
+  coat:string;accent:string;eye:string;scale:number;sheet?:SpriteSheet;markings?:MarkingPattern;
+  ears?:"folded"|"upright";
+  charm?:"bow"|"daisy"|"sprout"|"none";
+}
 export interface PetRecord { save:PetSave;appearance:PetAppearance;diary?:unknown;routines?:unknown; }
 
 export interface PetOSSettings {
+  petSize?:1|2|3;
+  focusStartedAt?:number;
+  focusPausedAt?:number;
+  scene?:"rooftop"|"sunset"|"moonlight";
+  weather?:"clear"|"rainy"|"snowy";
   enabled:boolean;interactionMode:boolean;debug:boolean;reducedMotion:boolean;privacyLevel:0|1|2|3;maxFps:30|60;sound:boolean;soundVolume:number;quietHours:boolean;
   cortexProvider:"off"|"ollama"|"openai"|"openrouter"|"gemini"|"anthropic";cortexApiKey:string;cortexModel:string;autostart:boolean;focusMode:boolean;focusWorkMinutes:number;focusBreakMinutes:number;
   /** Optional JSON manifest URL for the update checker: {"version":"x.y.z","notes":"..."} */

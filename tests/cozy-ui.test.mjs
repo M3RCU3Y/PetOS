@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import {drawCozyObjectBack,drawCozyObjectFront} from "../dist/src/app/cozyHabitat.js";
+import {FURNITURE_TEMPLATES,objectShape} from "../dist/src/app/furniture.js";
+import {objectSize,placeObject,touchesObject} from "../dist/src/core/habitat.js";
 
 const root=join(import.meta.dirname,"..");
 
@@ -33,7 +36,32 @@ test("onboarding reveals the actual live-rendered pet",()=>{
 test("habitat uses the same quantized art language and local occlusion",()=>{
   const habitat=readFileSync(join(root,"src","app","cozyHabitat.ts"),"utf8");
   const renderer=readFileSync(join(root,"src","app","renderer.ts"),"utf8");
-  assert.match(habitat,/ART_DENSITY=\.72/);
+  for(const item of FURNITURE_TEMPLATES){
+    const o={...item,...objectShape(item),position:{x:144,y:215}};
+    const size=objectSize(o);
+    assert.ok(touchesObject(o,{x:144,y:215-size.height}),item.label);
+    assert.ok(!touchesObject(o,{x:144,y:215-size.height-8}),item.label);
+    assert.equal(placeObject({x:22,y:201},o,400,215).y,215);
+    assert.equal(placeObject({x:22,y:150},o,400,215).y,150);
+    for(const dpr of [1,1.25,1.5,2]){
+      const colors=new Set();
+      let top=0,bottom=0,front=false;
+      const c={save(){},restore(){},getTransform:()=>({a:dpr}),
+        setTransform(...args){assert.ok(args.every(Number.isInteger));},
+        fillRect(x,y,w,h){
+          assert.ok([x,y,w,h].every(Number.isInteger)&&w>=1&&h>=1);
+          top=Math.min(top,y);bottom=Math.max(bottom,y+h);
+          colors.add(this.fillStyle);
+          if(front)assert.ok(y>=-Math.round(26*dpr));
+        }
+      };
+      drawCozyObjectBack(c,o,o.position,1500);
+      front=true;
+      drawCozyObjectFront(c,o,o.position,1500);
+      assert.ok(colors.size>=6,item.label);
+      assert.ok(-top<=Math.round(size.height*dpr)&&bottom<=Math.round(2*dpr),item.label);
+    }
+  }
   assert.match(habitat,/drawCozyObjectBack/);
   assert.match(habitat,/drawCozyObjectFront/);
   assert.match(renderer,/objects:\[\]/);

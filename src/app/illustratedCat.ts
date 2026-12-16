@@ -30,6 +30,10 @@ export interface IllustratedCatPose {
   pouncing:boolean;
   loaf:boolean;
   party?:boolean;
+  greeting?:number;
+  kneading?:number;
+  yawn?:number;
+  bat?:number;
 }
 
 interface CatMorph {
@@ -209,7 +213,7 @@ function drawLeg(c:CanvasRenderingContext2D,a:PetAppearance,x:number,hipY:number
   drawPaw(c,a,pawX+.25,endY-.2,clamp(stride*.035,-.15,.15));
 }
 
-function markingFor(a:PetAppearance):"uniform"|"tuxedo"|"tabby"|"patched"{return a.markings??"tabby";}
+function markingFor(a:PetAppearance){return a.markings??"tabby";}
 
 function bodyMarkings(c:CanvasRenderingContext2D,a:PetAppearance,bodyY:number):void{
   const pal=coatPalette(a),marking=markingFor(a);
