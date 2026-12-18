@@ -1,0 +1,371 @@
+{
+  "version": 1,
+  "viewport": {
+    "width": 1200,
+    "height": 740
+  },
+  "pets": [
+    {
+      "save": {
+        "version": 1,
+        "state": {
+          "id": "f5dbdf0d-1a9f-46d3-ab4c-c9dc698817ac",
+          "name": "Leo",
+          "species": "cat",
+          "personality": {
+            "energy": 0.77,
+            "curiosity": 0.88,
+            "boldness": 0.76,
+            "sociability": 0.68,
+            "affection": 0.9,
+            "patience": 0.37,
+            "playfulness": 0.95,
+            "independence": 0.43,
+            "foodDrive": 0.77
+          },
+          "drives": {
+            "fatigue": 0.1846122991999999,
+            "hunger": 0.3417846679679999,
+            "thirst": 0.10009935999999996,
+            "play": 0.6462641319999997,
+            "social": 0.19213678559999986,
+            "curiosity": 0.50019196352,
+            "comfort": 0.5499006826335723
+          },
+          "affect": {
+            "valence": 0.5814209079586962,
+            "arousal": 0.3525905093259458,
+            "stress": 0.04709484310244345
+          },
+          "body": {
+            "position": {
+              "x": 252.4879116,
+              "y": 666
+            },
+            "velocity": {
+              "x": 14.65199999999998,
+              "y": 0
+            },
+            "facing": 1,
+            "grounded": true,
+            "surfaceId": "taskbar:room",
+            "target": null,
+            "held": false
+          },
+          "behavior": "drink",
+          "behaviorSinceMs": 1797465319817,
+          "behaviorTargetId": "889368e1-d5f7-4bfd-9447-4bd18ea596e1",
+          "ageSeconds": 0.33119999999981364,
+          "bond": 0.1572,
+          "lastInteractionMs": 1797465319809,
+          "adoptedAtMs": 1797465319307,
+          "favoriteSurfaceId": null,
+          "frustration": 0,
+          "boredom": 0.1001837349999999,
+          "novelty": 0,
+          "habitStrength": 0,
+          "lastPettingMs": 1797465319776
+        },
+        "memories": [
+          {
+            "id": "f5dbdf0d-1a9f-46d3-ab4c-c9dc698817ac:1797465319776:ejflc",
+            "kind": "petting",
+            "atMs": 1797465319776,
+            "valence": 0.85,
+            "salience": 0.42,
+            "note": "The user gave affectionate attention"
+          }
+        ],
+        "surfacePreferences": {},
+        "appPreferences": {},
+        "toyPreferences": {},
+        "objectPreferences": {},
+        "relationships": {}
+      },
+      "appearance": {
+        "art": "custom",
+        "coat": "#ffa352",
+        "accent": "#ffefc9",
+        "eye": "#709c74",
+        "scale": 1,
+        "markings": "tabby",
+        "ears": "upright",
+        "build": "plush",
+        "tail": "hook",
+        "charm": "none"
+      },
+      "diary": {
+        "entries": [],
+        "unlocked": [],
+        "stats": {
+          "sleepMs": 0,
+          "playSessions": 0,
+          "meals": 0,
+          "surfacesSeen": [
+            "taskbar:room"
+          ]
+        }
+      },
+      "routines": {
+        "activeRoutineId": null,
+        "lastCompleted": {}
+      }
+    },
+    {
+      "save": {
+        "version": 1,
+        "state": {
+          "id": "b24b250b-da97-4280-9333-ae301b21a852",
+          "name": "Sora Archive",
+          "species": "cat",
+          "personality": {
+            "energy": 0.29,
+            "curiosity": 0.46,
+            "boldness": 0.34,
+            "sociability": 0.68,
+            "affection": 0.87,
+            "patience": 0.91,
+            "playfulness": 0.38,
+            "independence": 0.52,
+            "foodDrive": 0.44
+          },
+          "drives": {
+            "fatigue": 0.3189646063999996,
+            "hunger": 0.2724702408959999,
+            "thirst": 0.10009935999999996,
+            "play": 0.2585603007999999,
+            "social": 0.24013678559999987,
+            "curiosity": 0.5001335398400002,
+            "comfort": 0.5499006826335723
+          },
+          "affect": {
+            "valence": 0.35012377637776654,
+            "arousal": 0.3498643732144342,
+            "stress": 0.04709484310244345
+          },
+          "body": {
+            "position": {
+              "x": 600,
+              "y": 666
+            },
+            "velocity": {
+              "x": 0,
+              "y": 0
+            },
+            "facing": 1,
+            "grounded": true,
+            "surfaceId": "taskbar:room",
+            "target": null,
+            "held": false
+          },
+          "behavior": "idle",
+          "behaviorSinceMs": 1797465319307,
+          "behaviorTargetId": null,
+          "ageSeconds": 0.33119999999981364,
+          "bond": 0.15,
+          "lastInteractionMs": 1797465319307,
+          "adoptedAtMs": 1797465319307,
+          "favoriteSurfaceId": null,
+          "frustration": 0,
+          "boredom": 0.10019871999999991,
+          "novelty": 0,
+          "habitStrength": 0
+        },
+        "memories": [],
+        "surfacePreferences": {},
+        "appPreferences": {},
+        "toyPreferences": {},
+        "objectPreferences": {},
+        "relationships": {}
+      },
+      "appearance": {
+        "art": "colorpoint",
+        "coat": "#ffead0",
+        "accent": "#996961",
+        "eye": "#559ade",
+        "scale": 1,
+        "markings": "point",
+        "ears": "upright",
+        "build": "classic",
+        "tail": "plume",
+        "charm": "bow"
+      },
+      "diary": {
+        "entries": [],
+        "unlocked": [],
+        "stats": {
+          "sleepMs": 0,
+          "playSessions": 0,
+          "meals": 0,
+          "surfacesSeen": [
+            "taskbar:room"
+          ]
+        }
+      },
+      "routines": {
+        "activeRoutineId": null,
+        "lastCompleted": {}
+      }
+    },
+    {
+      "save": {
+        "version": 1,
+        "state": {
+          "id": "f23ed965-099c-45d8-939c-9a7e12e394d7",
+          "name": "Pepper",
+          "species": "cat",
+          "personality": {
+            "energy": 0.61,
+            "curiosity": 0.96,
+            "boldness": 0.69,
+            "sociability": 0.42,
+            "affection": 0.62,
+            "patience": 0.53,
+            "playfulness": 0.64,
+            "independence": 0.86,
+            "foodDrive": 0.61
+          },
+          "drives": {
+            "fatigue": 0.2293964015999999,
+            "hunger": 0.3081776730239999,
+            "thirst": 0.10009935999999996,
+            "play": 0.43540766239999984,
+            "social": 0.2401066464,
+            "curiosity": 0.5002030918399997,
+            "comfort": 0.5499006826335723
+          },
+          "affect": {
+            "valence": 0.3554030002711589,
+            "arousal": 0.35110787389687814,
+            "stress": 0.04709484310244345
+          },
+          "body": {
+            "position": {
+              "x": 947.9999999999999,
+              "y": 666
+            },
+            "velocity": {
+              "x": 0,
+              "y": 0
+            },
+            "facing": -1,
+            "grounded": true,
+            "surfaceId": "taskbar:room",
+            "target": null,
+            "held": false
+          },
+          "behavior": "groom",
+          "behaviorSinceMs": 1797465319307,
+          "behaviorTargetId": null,
+          "ageSeconds": 0.33119999999981364,
+          "bond": 0.15,
+          "lastInteractionMs": 1797465319307,
+          "adoptedAtMs": 1797465319307,
+          "favoriteSurfaceId": null,
+          "frustration": 0,
+          "boredom": 0.10004967999999995,
+          "novelty": 0,
+          "habitStrength": 0
+        },
+        "memories": [],
+        "surfacePreferences": {},
+        "appPreferences": {},
+        "toyPreferences": {},
+        "objectPreferences": {},
+        "relationships": {}
+      },
+      "appearance": {
+        "art": "gray",
+        "coat": "#b9c2d6",
+        "accent": "#dce1e3",
+        "eye": "#ba7942",
+        "scale": 1,
+        "markings": "tabby",
+        "ears": "tufted",
+        "build": "sleek",
+        "tail": "low"
+      },
+      "diary": {
+        "entries": [],
+        "unlocked": [],
+        "stats": {
+          "sleepMs": 0,
+          "playSessions": 0,
+          "meals": 0,
+          "surfacesSeen": [
+            "taskbar:room"
+          ]
+        }
+      },
+      "routines": {
+        "activeRoutineId": null,
+        "lastCompleted": {}
+      }
+    }
+  ],
+  "objects": [
+    {
+      "id": "27e1b608-abff-4ce3-ab2a-b964f95565ae",
+      "kind": "bed",
+      "position": {
+        "x": 1092,
+        "y": 666
+      },
+      "radius": 38,
+      "comfort": 0.95
+    },
+    {
+      "id": "c85051b9-0dba-4300-8c9b-7a451090288e",
+      "kind": "ball",
+      "position": {
+        "x": 420,
+        "y": 666
+      },
+      "radius": 11
+    },
+    {
+      "id": "f109d9b5-15bb-45e0-a581-3421818f3e41",
+      "kind": "scratcher",
+      "position": {
+        "x": 96,
+        "y": 665
+      },
+      "radius": 25
+    },
+    {
+      "id": "889368e1-d5f7-4bfd-9447-4bd18ea596e1",
+      "kind": "bowl",
+      "position": {
+        "x": 300,
+        "y": 666
+      },
+      "radius": 18,
+      "contents": "water"
+    }
+  ],
+  "settings": {
+    "scene": "room",
+    "petSize": 3,
+    "weather": "rainy",
+    "enabled": false,
+    "interactionMode": true,
+    "debug": false,
+    "reducedMotion": true,
+    "privacyLevel": 0,
+    "maxFps": 30,
+    "desktopMode": "room",
+    "windowLedges": false,
+    "followPointer": false,
+    "sound": false,
+    "soundVolume": 0.7,
+    "quietHours": false,
+    "cortexProvider": "off",
+    "cortexApiKey": "",
+    "cortexModel": "",
+    "autostart": false,
+    "focusMode": false,
+    "focusWorkMinutes": 25,
+    "focusBreakMinutes": 5,
+    "updateManifestUrl": ""
+  }
+}

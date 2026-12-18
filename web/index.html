@@ -1,0 +1,363 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PetOS</title><link rel="icon" type="image/png" href="./sheets/petos-tab.png"><link rel="preload" href="./creator.css" as="style"><link rel="stylesheet" href="./desktop.css"></head><body class="overlay">
+<canvas id="harbor" aria-hidden="true" hidden></canvas>
+<div id="taskbar">
+  <button id="start" aria-expanded="false" aria-controls="start-menu"><i class="art a7"></i>PetOS</button>
+  <nav id="shortcuts" aria-label="Desktop apps"></nav>
+  <button id="task" aria-pressed="true"></button>
+  <div id="tray">
+    <button id="focus-chip" data-open="focus" hidden></button>
+    <button id="pause" aria-label="Pause pets"></button>
+    <button id="mute" aria-label="Mute sounds" aria-describedby="sound-status"></button>
+    <button id="settings-open" title="Settings" aria-label="Settings"><img src="./icons/settings-cog.svg" alt=""></button>
+    <time id="clock"></time>
+    <button id="return-overlay" hidden title="Show desktop pets. Return with PetOS tray → Open pet room">Desktop pets</button>
+  </div>
+</div>
+<aside id="mode-handoff" aria-label="PetOS window mode" hidden>
+  <div role="status"><strong id="mode-handoff-title"></strong><p id="mode-handoff-copy"></p></div>
+  <div id="mode-handoff-actions" hidden>
+    <button id="done" type="button" hidden>Done · Esc</button>
+    <button id="interact-room" type="button" hidden>Open pet room</button>
+    <button id="handoff-room" type="button" hidden>Try opening room</button>
+  </div>
+</aside>
+<div id="room-locate-pin" aria-hidden="true" hidden></div>
+<aside id="room-locate" aria-label="Find a companion in this room" hidden>
+  <p id="room-locate-status" role="status"></p>
+  <button id="room-locate-back" type="button">Back to My pets</button>
+</aside>
+<section id="keyboard-placement" role="group" tabindex="-1" aria-labelledby="keyboard-placement-title" aria-describedby="keyboard-placement-keys keyboard-placement-status" hidden>
+  <strong id="keyboard-placement-title"></strong>
+  <p id="keyboard-placement-keys">Arrows move · Shift + arrow fine-tunes · Enter places · Esc cancels</p>
+  <p id="keyboard-placement-status" role="status"></p>
+  <div id="placement-touch" hidden>
+    <button type="button" data-step="left" aria-label="Move left">←</button><button type="button" data-step="up" aria-label="Move up">↑</button><button type="button" data-step="down" aria-label="Move down">↓</button><button type="button" data-step="right" aria-label="Move right">→</button>
+    <button type="button" data-step="confirm">Move here</button><button type="button" data-step="cancel">Cancel</button>
+  </div>
+</section>
+<div id="keyboard-placement-marker" aria-hidden="true" hidden></div>
+<button id="laser-stop" hidden>End laser game</button>
+<section id="chase" aria-label="Fish chase" hidden>
+  <div class="chase-heading"><h2 id="chase-name">Fish chase</h2>
+    <div id="fish-score" role="img"><i class="art a14"></i><i class="art a14"></i><i class="art a14"></i></div>
+  </div>
+  <p id="chase-caption" role="status"></p>
+  <div class="chase-actions">
+    <button id="toss-fish" title="Space or Enter to toss · Arrow keys to choose a side">Toss fish</button>
+    <button id="chase-end" title="Esc">Stop</button>
+  </div>
+</section>
+<canvas width="64" height="64" id="paper-fish" aria-hidden="true" hidden></canvas>
+<div id="start-menu" hidden></div>
+<div id="notice" role="status" hidden></div>
+<div id="storage-guard" role="status" hidden></div>
+<dialog id="onboarding-room" aria-labelledby="onboarding-title" aria-describedby="onboarding-description">
+  <div class="welcome-look">
+    <canvas id="onboarding-preview" width="220" height="166" aria-hidden="true"></canvas>
+    <span aria-hidden="true"></span>
+  </div>
+  <div class="welcome-copy">
+    <span class="welcome-kicker">The PetOS loft</span>
+    <h1 id="onboarding-title">Welcome to the loft</h1>
+    <p id="onboarding-description"></p>
+    <p id="onboarding-mode-note"></p>
+    <div class="welcome-actions">
+      <button id="onboarding-accept" class="primary" type="button" autofocus>Back to the room</button>
+      <button id="onboarding-skip" type="button">Just look around</button>
+    </div>
+  </div>
+</dialog>
+
+<canvas id="pet-canvas" aria-label="PetOS pet world"></canvas><div id="settings-backdrop"></div>
+<aside id="settings-panel" aria-label="PetOS window"><header id="titlebar">
+  <button id="grip" aria-label="Move window with arrow keys"><img src="./icons/grid-3x3-sharp.svg" alt=""></button>
+  <h1 tabindex="-1">My pets</h1><span id="bar-lines" aria-hidden="true"></span>
+  <button id="minimize" title="Minimize" aria-label="Minimize"><img src="./icons/minus.svg" alt=""></button>
+  <button id="maximize" title="Maximize" aria-label="Maximize"><img src="./icons/square-sharp.svg" alt=""></button>
+  <button id="settings-close" title="Close" aria-label="Close"><img src="./icons/close.svg" alt=""></button>
+</header>
+<div id="window-content">
+<section data-app="pets" id="profile">
+  <div class="profile-title">
+    <div class="pet-heading"><div><h2 id="pet-title"></h2><i class="art a6" aria-hidden="true"></i></div>
+      <div id="pet-trait"></div></div>
+    <div id="cycle">
+      <button id="prev" aria-label="Previous pet"><img src="./icons/chevron-left.svg" alt=""></button>
+      <span id="pet-picker"></span><span id="count"></span>
+      <button id="next" aria-label="Next pet"><img src="./icons/chevron-right.svg" alt=""></button>
+    </div>
+  </div>
+  <div class="profile-info">
+    <button id="portrait" aria-label="Pet your companion" title="Pet your companion"><canvas width="198" height="157"></canvas><span></span></button>
+    <div id="meters"></div>
+  </div>
+  <div id="care" role="group" aria-label="Care"></div>
+  <div id="pet-options">
+    <button class="manage" id="edit-pet">Edit pet</button>
+    <button class="manage" id="locate-pet" type="button">Find in room</button>
+    <button class="manage" id="play-trick" title="A paper fish for your pet to catch"><i class="art a14"></i>Fish chase</button>
+    <button class="manage" data-open="adopt"><img src="./icons/plus.svg" alt="">Manage pets</button>
+  </div>
+  <details id="favorite-nook">
+    <summary>Favorite nook</summary>
+    <p id="nook-description"></p>
+    <button id="visit-nook" type="button" hidden>Rest in favorite nook</button>
+    <p id="nook-result" role="status"></p>
+  </details>
+  <details id="pet-greeting">
+    <summary>Call greeting</summary>
+    <p id="greeting-description"></p>
+    <button id="teach-greeting" type="button">Teach greeting</button>
+    <p id="greeting-reply" role="status"></p>
+  </details>
+  <div id="room-moment" aria-label="A little time together">
+    <i class="art a6" aria-hidden="true"></i>
+    <p id="room-moment-label"></p>
+    <button id="room-moment-action" type="button" class="primary" hidden></button>
+  </div>
+  <details id="room-recap">
+    <summary>Today together</summary>
+    <p id="room-recap-intro"></p>
+    <ul id="room-recap-list" hidden></ul>
+  </details>
+  <div id="edit-receipt" hidden><span>Pet changes</span><button id="undo-pet-edit" type="button">Undo edit</button></div>
+</section>
+<section data-app="adopt">
+  <h2>Your pets</h2><div id="pet-list"></div>
+  <h2>New friend</h2>
+  <div class="new-friend">
+    <span id="pack-preview"></span>
+    <select id="pack-select" aria-label="Pet type"></select>
+    <input id="pet-name" maxlength="24" aria-label="Pet name" placeholder="Pet name">
+    <button class="primary" id="add-pet">Add pet</button>
+  </div>
+  <nav class="options"><button data-open="create">Create a pet</button><button data-open="packs">Pet packs</button></nav>
+</section>
+<section data-app="habitat">
+  <h2>Habitat</h2>
+  <div id="scene" role="group" aria-label="Scenery">
+    <button data-scene="room">Loft</button>
+    <button data-scene="rooftop">Rooftop</button>
+    <button data-scene="sunset">Sunset</button>
+    <button data-scene="moonlight">Moonlight</button>
+  </div>
+  <div id="weather" role="group" aria-label="Weather">
+    <button data-weather="clear">Clear</button><button data-weather="rainy">Rain</button><button data-weather="snowy">Snow</button>
+  </div>
+  <p>Choose an item, then tap to place it. Drag to move it. Right-click or hold to remove.</p>
+  <div id="furniture-palette" class="button-grid habitat-grid"></div>
+  <details id="move-furniture"><summary>Move furniture</summary>
+    <p>Choose an item, then use the arrow keys to move its outline. Enter confirms; Escape cancels.</p>
+    <div id="furniture-moves" class="footer-actions"></div>
+    <button id="undo-furniture" type="button" hidden aria-describedby="furniture-move-status">Undo last move</button>
+    <p id="furniture-move-status" role="status"></p>
+  </details>
+  <button id="laser-start" title="Ctrl + Shift + L"><i></i>Play with the laser</button>
+</section>
+<section data-app="create">
+  <header class="studio-heading"><h2 id="creator-title">Create a pet</h2><p id="creator-draft-note">Preview your pet. Choose Move in to add them to the Room.</p></header>
+  <div class="species-row" id="creator-species" role="group" aria-label="Species">
+    <button data-species="cat" aria-pressed="true">Cat</button><button data-species="dog" aria-pressed="false">Dog</button>
+    <button data-species="rabbit" aria-pressed="false">Rabbit</button><button data-species="bird" aria-pressed="false">Bird</button>
+  </div>
+  <div class="studio-layout">
+    <div class="studio-left">
+      <figure class="creator-preview-card" id="creator-stage" data-backdrop="loft">
+        <canvas id="creator-preview" width="240" height="196" aria-label="Live pet preview"></canvas>
+        <figcaption id="creator-preview-caption"><span id="creator-coat-caption"></span><small id="creator-scale-caption" hidden></small><small id="creator-temperament-note" hidden></small></figcaption>
+      </figure>
+      <div class="studio-display">
+        <div class="studio-preview-options" role="group" aria-label="Preview background">
+          <button type="button" data-preview-background="loft" aria-pressed="true">Loft</button>
+          <button type="button" data-preview-background="light" aria-pressed="false">Light</button>
+          <button type="button" data-preview-background="dark" aria-pressed="false">Dark</button>
+        </div>
+        <label class="studio-scale" id="creator-scale-toggle"><input type="checkbox" id="creator-desktop-size" aria-describedby="creator-scale-caption"> Actual size</label>
+      </div>
+      <div id="creator-motion">
+        <label class="stack">Preview animation<select id="creator-pose"></select></label>
+        <div class="studio-playback">
+          <button id="creator-playing" type="button">Pause</button>
+          <span id="creator-count" aria-label="Frame number"></span>
+          <button id="creator-step" type="button" aria-label="Next frame" title="Pause and step one frame">Step</button>
+        </div>
+      </div>
+    </div>
+    <div class="studio-right">
+      <div class="creator-tools" id="creator-identity">
+        <label class="stack">Name<input id="creator-name" placeholder="Buddy" maxlength="24" autocomplete="off" aria-describedby="creator-draft-note"></label>
+        <label class="stack">Pattern<select id="creator-markings">
+          <option value="tabby" selected>Tabby</option><option value="tuxedo">Tuxedo</option>
+          <option value="patched">Patched</option><option value="uniform">Solid</option>
+          <option value="calico">Calico</option><option value="point">Colorpoint</option>
+        </select></label>
+      </div>
+      <div class="color-row">
+        <label class="stack">Coat<input id="creator-coat" type="color" value="#ffa352"></label>
+        <label class="stack">Accent<input id="creator-accent" type="color" value="#ffefc9"></label>
+        <label class="stack">Eyes<input id="creator-eye" type="color" value="#709c74"></label>
+      </div>
+      <fieldset class="studio-field"><legend>Coat presets</legend>
+        <div id="creator-looks" role="group" aria-label="Coat presets"></div>
+        <button type="button" id="creator-original-coat" aria-disabled="true" hidden>Restore original coat</button>
+        <small id="creator-original-coat-status" role="status"></small>
+      </fieldset>
+      <div id="cat-extras" class="creator-tools">
+        <label class="stack">Ears<select id="creator-ears"><option value="upright">Upright</option><option value="tufted">Tufted</option><option value="folded">Folded</option></select></label>
+        <label class="stack">Build<select id="creator-build"><option value="classic">Classic</option><option value="plush">Plush</option><option value="sleek">Sleek</option></select></label>
+        <label class="stack">Tail<select id="creator-tail"><option value="hook">Curled tip</option><option value="plume">Plume</option><option value="low">Low</option><option value="bob">Bobtail</option></select></label>
+        <label class="stack">Accessory<select id="creator-charm"><option value="none">None</option><option value="bow">Berry bow</option><option value="daisy">Daisy</option><option value="sprout">Sprout</option></select></label>
+      </div>
+      <fieldset class="studio-field"><legend>Personality</legend>
+        <div id="temperaments" role="group" aria-label="Personality presets">
+          <button data-traits="Playful">Playful</button><button data-traits="Gentle">Gentle</button>
+          <button data-traits="Curious">Curious</button><button data-traits="Shy">Shy</button>
+        </div>
+        <button id="creator-try-temperament" type="button">Preview temperament</button>
+        <details id="personality"><summary>Fine-tune traits</summary><div id="creator-sliders"></div></details>
+      </fieldset>
+    </div>
+  </div>
+  <small id="creator-markings-note" role="status"></small>
+  <div id="creator-actions">
+    <div class="studio-action-group">
+      <button id="creator-randomize" type="button" title="Shuffle the coat palette">Shuffle</button>
+      <label class="file" title="Sample coat colors from a photo on this device"><span class="photo-label-wide">Photo palette</span><span class="photo-label-compact" aria-hidden="true">Photo</span><input id="creator-photo" type="file" aria-label="Sample a coat palette from a photo" accept="image/png,image/jpeg,image/webp"></label>
+    </div>
+    <div class="studio-action-group">
+      <button id="creator-cancel" type="button">Cancel</button><button class="primary" id="creator-create" type="button">Move in</button>
+    </div>
+  </div>
+</section>
+<section data-app="focus">
+  <h2>Focus timer</h2>
+  <div id="focus-dial">
+    <canvas id="focus-pet" width="144" height="112" aria-hidden="true"></canvas>
+    <div><span id="focus-label">Ready</span><strong id="focus-status" role="timer">25:00</strong></div>
+  </div>
+  <div id="focus-track"><i></i></div>
+  <p id="focus-hint">Pets settle down during work and visit on breaks.</p>
+  <div class="focus-settings">
+    <label class="stack">Work (min)<input id="focus-work" type="number" min="1" max="120" value="25"></label>
+    <label class="stack">Break (min)<input id="focus-break" type="number" min="1" max="60" value="5"></label>
+  </div>
+  <div class="focus-actions"><button class="primary" id="focus-toggle">Start focus</button><button id="focus-stop" hidden>End session</button></div>
+</section>
+<section data-app="diary"><label class="stack">Diary companion <select id="diary-companion"><option value="">All companions</option></select></label><p id="diary-scope-status" role="status"></p></section>
+<section data-app="diary"><h2>Friendships</h2><div id="social-graph"></div></section>
+<section data-app="diary"><h2>Memories</h2><div id="life-log" class="life-log"></div></section>
+<section data-app="diary"><h2>Milestones</h2><div id="diary-list" class="life-log"></div></section>
+<section data-app="packs"><h2>Pet packs</h2><p>Import a JSON pet pack. Appearance and personality are copied into the pet when created.</p><label class="file">Import .json<input id="pack-file" type="file" accept="application/json,.json"></label><div id="pack-list" class="pack-list"></div></section>
+<section data-app="photos">
+  <div class="photo-heading">
+    <h2>Photos</h2>
+    <select id="photo-subject" aria-label="Frame subject" title="Follow the active Care companion, or pin a pet or the whole room until reload"><option value="care">Care selection</option></select>
+    <span id="photo-source">Live</span>
+  </div>
+  <div id="viewfinder">
+    <canvas id="photo-live" aria-label="Live habitat preview"></canvas>
+    <p id="photo-unavailable" role="status" hidden></p>
+    <img id="photo-print" hidden alt="Selected snapshot">
+  </div>
+  <div id="live-controls" class="photo-actions">
+    <button id="gallery-snap" disabled><i class="art a3"></i>Take snapshot</button>
+    <button id="photo-btn" disabled>Save PNG</button>
+  </div>
+  <div id="print-controls" class="photo-actions" hidden>
+    <button id="photo-back">Live view</button><button class="primary" id="photo-download">Save JPG</button><button id="photo-remove">Remove</button>
+  </div>
+  <small id="photo-status" role="status"></small>
+  <button id="photo-undo-remove" type="button" hidden>Undo removal</button>
+  <small id="gallery-integrity"></small>
+  <div id="photo-gallery" class="photo-gallery"></div>
+  <small id="gallery-note">Your six latest snapshots stay on this device.</small>
+</section>
+<section data-app="settings" id="preferences">
+  <h2>Settings</h2><button id="room-guide" type="button">Room guide</button>
+  <div class="size-options" role="group" aria-label="Pet size">
+    <span>Pet size</span>
+    <button data-pet-size="1" aria-pressed="false">Small</button>
+    <button data-pet-size="2" aria-pressed="true">Classic</button>
+    <button data-pet-size="3" aria-pressed="false">Large</button>
+  </div>
+  <small id="size-note" hidden>Pets fit the space available on this screen.</small>
+  <label class="toggle"><span>Pets enabled</span><input id="enabled-toggle" type="checkbox"></label>
+  <label class="toggle"><span>Reduce motion<small>Still poses and a calmer sky</small></span><input id="motion-toggle" type="checkbox"></label>
+  <p id="desktop-unavailable" hidden></p>
+  <details id="desktop-options" hidden>
+    <summary>Desktop pets</summary>
+    <p>Pets walk above the taskbar and let clicks through. To return here, choose <strong>Open pet room</strong> from the PetOS tray icon. The tray also offers interaction, display switching, mute, and Hide pets.</p>
+    <label class="toggle"><span>Follow the pointer<small>Use its position on this display only.</small></span><input id="follow-pointer" type="checkbox"></label>
+    <label class="toggle"><span>Perch on a window<small>Use the front window’s top edge as a ledge.</small></span><input id="window-ledges" type="checkbox"></label>
+    <p>Pets hide when a full-screen window covers this display. PetOS checks its bounds, never its contents.</p>
+    <div class="footer-actions"><button id="go-desktop" class="primary">Desktop pets</button><button id="next-display">Next display</button></div>
+    <p id="desktop-status" role="status"></p>
+    <button id="restore-room" type="button" hidden>Open room again</button>
+    <fieldset id="prank-controls">
+      <legend>Optional window prank</legend>
+      <label class="toggle"><span>Allow a real minimize in the demo only<small>Off when PetOS starts or leaves the room.</small></span><input id="prank-toggle" type="checkbox" autocomplete="off" aria-describedby="prank-description"></label>
+      <p id="prank-description">This opens a separate PetOS demo window with nothing to save. Only that window can be minimized. Your other apps are never touched.</p>
+      <div class="prank-actions">
+        <button id="prank-open" type="button" disabled>Open demo</button>
+        <button id="prank-minimize" type="button" disabled>Minimize demo</button>
+        <button id="prank-restore" type="button" disabled>Restore demo</button>
+      </div>
+      <small id="prank-status" role="status">Demo off.</small>
+    </fieldset>
+  </details>
+  <label class="toggle"><span>Start with Windows</span><input id="autostart-toggle" type="checkbox"></label>
+  <div class="sound-box">
+    <label class="toggle"><span>Pet sounds</span><input id="sound-toggle" type="checkbox" checked></label>
+    <label class="volume"><span>Volume</span><input id="sound-volume" type="range" min="0" max="1" step="0.05" value="0.7"><output id="volume-level" for="sound-volume">70%</output></label>
+    <label class="toggle"><span>Quiet hours<small>Silence PetOS from 10 pm to 8 am, local time.</small></span><input id="quiet-hours-toggle" type="checkbox" aria-describedby="sound-status"></label>
+    <p id="sound-status" role="status"></p>
+  </div>
+  <details>
+    <summary>Desktop help</summary>
+    <p>Check what PetOS has observed in this session. This check records nothing and sends nothing.</p>
+    <button id="local-desktop-check" type="button">Run local check</button>
+    <button id="diagnostic-open-room" type="button" hidden>Open room</button>
+    <div id="local-desktop-results" role="status"></div>
+  </details>
+  <details>
+    <summary>Backups &amp; restore</summary>
+    <p>Save your pets, their memories, furniture and settings to a file. Photos and provider keys stay on this device.</p>
+    <div class="footer-actions"><button id="export-state" class="primary">Export</button><button id="import-state">Import</button><button id="reset-state">Reset world</button></div>
+    <input id="import-file" type="file" accept="application/json" hidden>
+    <p id="backup-status" role="status"></p>
+    <details id="before-reset">
+      <summary>Before your last reset</summary>
+      <p id="before-reset-status" role="status"></p>
+      <ul id="before-reset-pets"></ul>
+      <button id="before-reset-export" type="button" hidden>Download previous room backup</button>
+      <p>Viewing or downloading this copy does not change your current room.</p>
+    </details>
+    <p id="save-health" role="status"></p>
+    <small id="import-status" role="status"></small>
+  </details>
+  <details>
+    <summary>Privacy &amp; pet thoughts</summary>
+    <p>Built-in thoughts work offline. Your pets and their memories live on this device.</p>
+    <label class="stack">Thought provider
+      <select id="cortex-provider">
+        <option value="off">Built-in thoughts</option><option value="ollama">Ollama · local</option>
+        <option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option>
+        <option value="gemini">Google Gemini</option><option value="anthropic">Anthropic Claude</option>
+      </select>
+    </label>
+    <div id="provider-fields" hidden>
+      <p>If you allow it, this provider receives a description of the pet, its mood and activity for occasional thoughts. Keys are stored in local app data.</p>
+      <label class="toggle"><span>Allow requests this session</span><input id="allow-provider" type="checkbox" autocomplete="off"></label>
+      <label class="stack">Provider key<input id="cortex-key" type="password" placeholder="Saved on this device" autocomplete="off"></label>
+      <label class="stack">Model name<input id="cortex-model" placeholder="Provider default" autocomplete="off"></label>
+    </div>
+  </details>
+  <details>
+    <summary>Advanced</summary>
+    <label class="toggle"><span>Show decisions<small>See why each pet acts</small></span><input id="debug-toggle" type="checkbox"></label>
+    <label class="stack">Update manifest URL<input id="update-url" placeholder="https://…/petos-latest.json" autocomplete="off" type="url"></label>
+    <button id="update-check">Check for updates</button>
+    <small id="update-status" role="status">Checks only when asked. Updates are never installed automatically.</small>
+  </details>
+</section></div></aside>
+<script type="module" src="./src/app/main.js"></script></body></html>

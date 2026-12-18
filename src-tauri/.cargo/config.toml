@@ -1,0 +1,3 @@
+# Use Cargo's normal target directory on every machine. For a Windows GNU
+# checkout with spaces in its path, set CARGO_TARGET_DIR to a local path
+# without spaces before building. MSVC does not require that workaround.
